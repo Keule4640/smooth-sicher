@@ -14,4 +14,4 @@
 - Smooth Player: Hat ein Film eine ganz andere Form als dein Bildschirm, zum Beispiel ein Kinofilm, bleiben zuerst Ränder, damit nichts fehlt. Mit dem
   Knopf „Bild füllt das Fenster“ oder der Taste Z füllst du sie, dann wird am Rand etwas abgeschnitten. Smooth Player merkt sich deine Wahl.
 
-<!-- signature: b88818de1703a9d6b04fe2dedb440a92a3ba39540ecfeac695adeeda35ffa0164bae8b3348528df7e1c833c5fdecf102b68b8b022cb32bcbc573145c26b1790b -->
+<!-- signature: 8c5c96060e7d5f2c0e03172cc15000d9bb38c10f31c1af162a577e93f7f27dd67041d3506cf9f6cbe5d7a5d3facbc3308e7010776a66f47484fb251f891a8505 -->
