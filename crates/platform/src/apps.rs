@@ -243,6 +243,12 @@ fn drawn(it: &IShellItem, px: i32) -> Option<Pixels> {
         let x: IExtractIconW = it.BindToHandler(None, &BHID_SFUIObject).ok()?;
         let (mut path, mut index, mut flags) = ([0u16; 1024], 0, 0);
         x.GetIconLocation(GIL_FORSHELL, &mut path, &mut index, &mut flags).ok()?;
+        // Smooth Player is the same program as Smooth under another name, and its own icon is the second one in there.
+        let player = "\\smooth-player.exe".encode_utf16();
+        let end = path.iter().position(|c| *c == 0).unwrap_or(0);
+        if index == 0 && end > 18 && path[end - 18..end].iter().copied().eq(player) {
+            index = 1;
+        }
         let mut h = HICON::default();
         if flags & GIL_NOTFILENAME == 0 {
             SHDefExtractIconW(PCWSTR(path.as_ptr()), index, 0, Some(&mut h), None, px as u32).ok().ok()?;

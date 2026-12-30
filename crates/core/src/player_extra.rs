@@ -398,7 +398,9 @@ pub fn view(w: f32, h: f32, turn: u32, box_w: f32, box_h: f32, full: bool, fill:
         if cover {
             (m + 0.02).floor().min(0.0)
         } else {
-            m.round().max(0.0)
+            // Rather a hair too large: Windows keeps the shape of the picture, and in a box that is too low
+            // it would leave a black line left and right.
+            (m + 0.02).floor().max(0.0)
         }
     };
     let (x, y) = (margin(fw, bw), margin(fh, bh));
