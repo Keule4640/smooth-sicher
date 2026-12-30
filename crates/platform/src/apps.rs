@@ -224,6 +224,9 @@ pub fn icon(id: &str, px: i32) -> Option<Pixels> {
     if let Some(app) = id.strip_prefix(STEAM) {
         return steam_icon(app, px);
     }
+    if let Some(p) = player(id, px) {
+        return Some(image::trim(p));
+    }
     unsafe {
         let it = item(id).ok()?;
         if let Some(p) = drawn(&it, px) {
@@ -236,6 +239,24 @@ pub fn icon(id: &str, px: i32) -> Option<Pixels> {
         p.map(image::trim)
     }
 }
+/// Smooth Player is the same program as Smooth under another name. Its own icon is the second one in there,
+/// but Windows always shows the first one of a program.
+fn player(id: &str, px: i32) -> Option<Pixels> {
+    if !id.to_lowercase().ends_with("\\smooth-player.exe") {
+        return None;
+    }
+    unsafe {
+        let mut h = HICON::default();
+        // An older player, on its own, has only one icon: then nothing is found here, and the usual way follows.
+        SHDefExtractIconW(&HSTRING::from(id), 1, 0, Some(&mut h), None, px as u32).ok().ok()?;
+        if h.is_invalid() {
+            return None;
+        }
+        let p = image::from_hicon(h);
+        let _ = DestroyIcon(h);
+        p
+    }
+}
 /// The icon straight from the file it is in. The usual way leaves every icon it has touched in a
 /// list of the shell's, at 256×256 and for as long as the process lives: 48 MB for all apps here.
 fn drawn(it: &IShellItem, px: i32) -> Option<Pixels> {
@@ -243,12 +264,6 @@ fn drawn(it: &IShellItem, px: i32) -> Option<Pixels> {
         let x: IExtractIconW = it.BindToHandler(None, &BHID_SFUIObject).ok()?;
         let (mut path, mut index, mut flags) = ([0u16; 1024], 0, 0);
         x.GetIconLocation(GIL_FORSHELL, &mut path, &mut index, &mut flags).ok()?;
-        // Smooth Player is the same program as Smooth under another name, and its own icon is the second one in there.
-        let player = "\\smooth-player.exe".encode_utf16();
-        let end = path.iter().position(|c| *c == 0).unwrap_or(0);
-        if index == 0 && end > 18 && path[end - 18..end].iter().copied().eq(player) {
-            index = 1;
-        }
         let mut h = HICON::default();
         if flags & GIL_NOTFILENAME == 0 {
             SHDefExtractIconW(PCWSTR(path.as_ptr()), index, 0, Some(&mut h), None, px as u32).ok().ok()?;
