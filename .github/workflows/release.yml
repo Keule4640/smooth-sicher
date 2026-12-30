@@ -1,9 +1,10 @@
 # Nothing is built here. A release is built and signed away from GitHub (tools/sign-release.py), and the finished files are
-# put on the branch `release-files`. This only turns them into a release when a tag is pushed.
+# put on the branch `release-files`. This only turns them into a release: with the button "Run workflow", or when a tag is pushed.
 name: release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions: {}
 
@@ -15,17 +16,19 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      TAG: ${{ github.ref_name }}
+      PUSHED: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: release-files
           persist-credentials: false
-      - name: The tag belongs to these files, and they are signed
+      - name: The files are complete and signed, and a pushed tag belongs to them
         run: |
+          TAG="v$(tr -d '\r\n' < version.txt)"
           printf '%s\n' "$TAG" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+'
-          test "v$(tr -d '\r\n' < version.txt)" = "$TAG"
+          test -z "$PUSHED" || test "$PUSHED" = "$TAG"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
           test -s smooth.exe
           grep -Eq '^<!-- signature: [0-9a-f]{128} -->' notes.md
       # Running copies look for a file of this name, and check the signature themselves.
-      - run: gh release create "$TAG" smooth.exe --title "Smooth ${TAG#v}" --notes-file notes.md --verify-tag
+      - run: gh release create "$TAG" smooth.exe --title "Smooth ${TAG#v}" --notes-file notes.md --target "$GITHUB_SHA"

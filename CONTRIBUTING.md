@@ -54,9 +54,9 @@ public half is in `crates/core/src/release.rs`. The private half never comes nea
    It refuses a program that does not contain exactly this library, has another version, lacks icons, manifest or version information, or
    contains a path like `/home/…`.
 5. Commit these three files to the branch `release-files`, and push it.
-6. Then `git tag vx.y.z` on `main`, and `git push origin vx.y.z`.
+6. Then press "Run workflow" at Actions → release on GitHub, or push the tag `vx.y.z`.
 
-[The workflow](.github/workflows/release.yml) compares the tag with `version.txt` and publishes exactly these files. Every running copy offers the new version
+[The workflow](.github/workflows/release.yml) takes the version from `version.txt` and publishes exactly these files. Every running copy offers the new version
 within about six hours. Do not edit the signature line in the text of a release. To take a release back, delete it on GitHub and publish a higher number:
 nobody goes back to a lower one.
 
