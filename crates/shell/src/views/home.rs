@@ -149,7 +149,10 @@ fn media(ui: &mut Ui, r: Rect) {
         ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
     }
     ui.text(&t.title, rect(top.x, top.y, top.w, 21.0), 14.5, 600, c.text);
-    ui.text(if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist }, rect(top.x, top.y + 20.0, top.w, 18.0), 12.5, 400, c.dim);
+    // A film has none.
+    if !t.artist.is_empty() {
+        ui.text(&t.artist, rect(top.x, top.y + 20.0, top.w, 18.0), 12.5, 400, c.dim);
+    }
     let mut keys = a.cut_bottom(32.0);
     let now = t.now();
     if t.duration > 0.0 {

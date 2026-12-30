@@ -65,7 +65,11 @@ pub enum Menu {
     Uninstall(String),
     File(String),
     Bar,
+    /// The same, for the island that was clicked.
+    Island(Island),
     Power,
+    /// Asks before the computer goes off.
+    Ask(Session),
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
@@ -83,10 +87,13 @@ pub enum Page {
     Ai,
     Feeds,
     Privacy,
+    Games,
+    Extras,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 13] =
+        [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::Games, Page::Extras, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -114,6 +121,12 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// The name of a game's program.
+    Game,
+    Command,
+    Profile,
+    /// The program behind the button of one's own.
+    Button,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -193,6 +206,25 @@ pub enum Act {
     Slide(Slide),
     Result(usize),
     Session(Session),
+    /// The same after the question.
+    SessionNow(Session),
+    /// Show the desktop.
+    Desktop,
+    ClaudeSetup,
+    /// Mute the microphones, or not.
+    Mic,
+    /// Do not remember copied things for a while, or do again.
+    ClipPause,
+    /// Run a command of the user's own, by its word.
+    Command(String),
+    EditCommand(String),
+    Profile(String),
+    SampleProfiles,
+    /// Which screen the settings are about.
+    EditScreen(usize),
+    MakeButton(String),
+    Backup,
+    Restore,
     Wifi(bool),
     Bluetooth(bool),
     Connect(String, bool),
@@ -213,7 +245,6 @@ pub enum Act {
     Town(Town),
     Set(Change),
     Autostart(bool),
-    ClaudeSetup,
     /// Ask for a new version now.
     LookForUpdate,
     Update,
@@ -370,8 +401,21 @@ pub struct State {
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
 
+    pub update: Update,
+    pub claude_ready: bool,
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
+    pub gpu: VecDeque<f32>,
+    /// Whether the microphones are muted; `None` without one.
+    pub mic: Option<bool>,
+    pub clip_pause: Option<Instant>,
+    /// The screens with a bar: their name, and what to call them.
+    pub monitors: Vec<(String, String)>,
+    pub edit_screen: usize,
+    pub names_of: Vec<(isize, String)>,
+    /// The word of the command that is being changed.
+    pub editing: Option<String>,
+    pub backup: bool,
     pub traffic: VecDeque<(f32, f32)>,
     pub top: Vec<os::stats::Process>,
 
@@ -395,7 +439,6 @@ pub struct State {
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
-    pub update: Update,
     pub wallpaper: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
@@ -419,7 +462,6 @@ pub struct State {
     pub monitor: isize,
     /// The main one of the screens with a bar.
     pub main: isize,
-    pub claude_ready: bool,
     pub autostart: bool,
 }
 
@@ -460,7 +502,17 @@ impl State {
             plans: vec![],
             in_use: Default::default(),
             stats: Default::default(),
+            update: Update::default(),
+            claude_ready: false,
             cpu: Default::default(),
+            gpu: Default::default(),
+            mic: None,
+            clip_pause: None,
+            monitors: vec![],
+            edit_screen: 0,
+            names_of: vec![],
+            editing: None,
+            backup: false,
             traffic: Default::default(),
             top: vec![],
             notes: vec![],
@@ -480,7 +532,6 @@ impl State {
             accounts: vec![],
             found: Default::default(),
             github: vec![],
-            update: Update::default(),
             wallpaper: None,
             wallpapers: vec![],
             recent: vec![],
@@ -499,7 +550,6 @@ impl State {
             switch: vec![],
             monitor: 0,
             main: 0,
-            claude_ready: false,
             autostart: false,
         }
     }
@@ -543,6 +593,19 @@ impl State {
         let under = |a: &str| id.strip_prefix(a).is_some_and(|r| r.starts_with('.'));
         let app = self.apps.iter().find(|a| a.id == *id).or_else(|| self.apps.iter().filter(|a| under(&a.id)).max_by_key(|a| a.id.len()));
         app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).clone()
+    }
+    pub fn clips_paused(&self) -> bool {
+        self.clip_pause.is_some_and(|t| t > Instant::now())
+    }
+    /// The islands of a screen, in their order.
+    pub fn islands_on(&self, monitor: isize) -> Vec<Island> {
+        let hidden = self.names_of.iter().find(|m| m.0 == monitor).and_then(|m| self.cfg.bar.hidden_on.get(&m.1));
+        self.cfg.bar.order.iter().copied().filter(|i| !hidden.is_some_and(|h| h.contains(i))).collect()
+    }
+    /// The app somebody means by this name.
+    pub fn find_app(&self, name: &str) -> Option<String> {
+        let best = self.apps.iter().filter_map(|a| Some((smooth_core::search::score(name, &a.name)?, a))).max_by_key(|x| (x.0, std::cmp::Reverse(x.1.name.len())))?;
+        Some(best.1.id.clone())
     }
     pub fn app_name(&self, id: &str) -> String {
         if let Some(a) = self.app(id) {
@@ -650,7 +713,7 @@ mod tests {
     use super::*;
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
-        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, german: false, accent: None });
         st.main = 1;
         for (hwnd, id, monitor) in [(10, "a", 1), (11, "a", 2), (12, "b", 1)] {
             st.wins.push(os::wins::Win { hwnd, title: "x".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: false, monitor });
@@ -673,7 +736,7 @@ mod tests {
     }
     #[test]
     fn a_holiday_lasts_all_day() {
-        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, german: false, accent: None });
         let d = Date::new(2026, 12, 24);
         st.events = vec![Event { title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true }];
         for day in [d, d.add(1)] {

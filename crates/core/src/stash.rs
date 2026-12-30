@@ -236,6 +236,15 @@ impl Stash {
         self.items = keep;
         images(&gone)
     }
+    /// Let go of everything from before that moment, except what is pinned.
+    pub fn expire(&mut self, before: i64) -> Vec<String> {
+        let (keep, gone) = std::mem::take(&mut self.items).into_iter().partition(|i| i.pinned || i.at >= before);
+        self.items = keep;
+        images(&gone)
+    }
+    pub fn older(&self, than: i64) -> bool {
+        self.items.iter().any(|i| !i.pinned && i.at < than)
+    }
     /// What fits a query, pinned ones first, then the newest. Every word has to be in there somewhere.
     pub fn find(&self, query: &str, sort: Sort) -> Vec<u64> {
         let words: Vec<String> = query.split_whitespace().map(|w| w.chars().map(fold).collect()).collect();
@@ -263,6 +272,18 @@ fn images(v: &[StashItem]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn old_things_go_and_pinned_ones_stay() {
+        let mut s = Stash::default();
+        for (n, t) in ["a", "b", "c"].iter().enumerate() {
+            s.push(StashKind::Text(t.to_string()), n as i64 * 10, None);
+        }
+        s.items.iter_mut().find(|i| i.at == 0).unwrap().pinned = true;
+        assert!(s.older(20));
+        s.expire(20);
+        assert_eq!(s.items.iter().map(|i| i.at).collect::<Vec<_>>(), [20, 0]);
+        assert!(!s.older(20));
+    }
     #[test]
     fn one_flight_per_capture_not_one_per_clipboard_message() {
         let mut offers = ShotOffers::default();

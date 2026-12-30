@@ -450,6 +450,11 @@ impl App {
                             }
                             _ => spot.alt,
                         };
+                        // Nothing of its own: then it is about the island.
+                        let act = match (act, slot) {
+                            (Act::Open(What::Menu(Menu::Bar)), Slot::Bar(i)) if self.is_island(n, slot) => Act::Open(What::Menu(Menu::Island(i))),
+                            (act, _) => act,
+                        };
                         self.act(act, at);
                     }
                     Button::Middle => match spot.act {

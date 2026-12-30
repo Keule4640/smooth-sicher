@@ -5,13 +5,14 @@ use crate::overlay::{grows_from, panel_owner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
+use smooth_core::config::Island;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, keys, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 
 /// Where an action was started.
@@ -245,7 +246,97 @@ impl App {
                 }
             }
 
-            Act::Session(s) => {
+            Act::Session(s) if s != Session::Lock && self.st.cfg.general.ask_first => self.act(Act::Open(What::Menu(Menu::Ask(s))), at),
+            Act::Desktop => {
+                self.close(false);
+                keys::desktop();
+            }
+            Act::Mic => {
+                if let Some(m) = &mut self.st.mic {
+                    *m ^= true;
+                    self.dirty |= topic::SOUND;
+                    let _ = self.to.mic.send(());
+                }
+            }
+            Act::ClipPause => {
+                let on = !self.st.clips_paused();
+                self.st.clip_pause = on.then(|| Instant::now() + Duration::from_secs(600));
+                self.say(if on { tr("Copied things are not remembered for 10 minutes") } else { tr("Copied things are remembered again") }, "");
+                self.dirty |= topic::LISTS | topic::VIEW;
+            }
+            Act::Command(word) => {
+                let Some(x) = self.st.cfg.extras.commands.iter().find(|x| x.word == word).cloned() else { return };
+                self.expect();
+                self.close(false);
+                let mut missing = vec![];
+                for t in x.run {
+                    let path = std::path::Path::new(&t);
+                    if path.is_absolute() {
+                        if !path.exists() {
+                            missing.push(t);
+                            continue;
+                        }
+                        util::thread("open", move || {
+                            util::open(&t);
+                        });
+                    } else if let Some(u) = smooth_core::search::as_url(&t) {
+                        util::thread("open", move || {
+                            util::open(&u);
+                        });
+                    } else if let Some(id) = self.st.find_app(&t) {
+                        self.launch(id, false);
+                    } else {
+                        missing.push(t);
+                    }
+                }
+                if !missing.is_empty() {
+                    self.say(tr("Not found"), &missing.join(", "));
+                }
+            }
+            Act::EditCommand(word) => {
+                let Some(x) = self.st.cfg.extras.commands.iter().find(|x| x.word == word) else { return };
+                let text = x.text();
+                self.set_field(Some(Field::Command));
+                self.st.drafts.insert(Field::Command, TextBox::new(&text));
+                self.st.editing = Some(word);
+                self.dirty |= topic::EDIT | topic::VIEW;
+            }
+            Act::Profile(name) => {
+                self.set(|c| c.use_profile(&name));
+                self.say(&name, tr("Profile"));
+            }
+            Act::SampleProfiles => self.set(|c| c.sample_profiles(tr("Work"), tr("Gaming"), tr("Evening"))),
+            Act::EditScreen(n) => {
+                self.st.edit_screen = n;
+                self.dirty |= topic::VIEW;
+            }
+            Act::MakeButton(id) => self.make_button(id),
+            Act::Backup => {
+                let ok = self.st.cfg.save(&crate::app::file("config.backup.toml"));
+                self.st.backup |= ok.is_ok();
+                self.dirty |= topic::VIEW;
+                match ok {
+                    Ok(()) => self.say(tr("Settings are backed up"), ""),
+                    Err(e) => self.say(tr("That did not work"), &e.to_string()),
+                }
+            }
+            Act::Restore => {
+                let f = crate::app::file("config.backup.toml");
+                if f.is_file() {
+                    let c = smooth_core::config::Config::load(&f);
+                    self.set(|now| *now = c);
+                    self.say(tr("Settings are as in the backup"), "");
+                }
+            }
+            Act::ClaudeSetup => {
+                match crate::install::claude_setup() {
+                    Ok(()) => self.say("Claude Code", tr("Connected. The limits appear after its next answer.")),
+                    Err(e) => self.say(tr("That did not work"), &e),
+                }
+                self.st.claude_ready = crate::install::claude_ready();
+                self.dirty |= topic::VIEW | topic::LIMITS;
+            }
+            Act::Session(s) | Act::SessionNow(s) => {
                 self.close(false);
                 self.save();
                 match s {
@@ -367,14 +458,6 @@ impl App {
                 }
                 self.st.autostart = crate::install::autostart();
                 self.dirty |= topic::VIEW;
-            }
-            Act::ClaudeSetup => {
-                match crate::install::claude_setup() {
-                    Ok(()) => self.say("Claude Code", tr("Connected. The limits appear after its next answer.")),
-                    Err(e) => self.say(tr("That did not work"), &e),
-                }
-                self.st.claude_ready = crate::install::claude_ready();
-                self.dirty |= topic::VIEW | topic::LIMITS;
             }
             Act::LookForUpdate => self.look_for_update(),
             Act::Update => {
@@ -501,6 +584,16 @@ impl App {
         self.dirty |= topic::AGENDA;
     }
 
+    fn make_button(&mut self, id: String) {
+        self.set(|c| {
+            c.bar.button = id;
+            if !c.bar.order.contains(&Island::Button) {
+                let at = c.bar.order.iter().position(|i| *i == Island::Apps).map_or(c.bar.order.len(), |i| i + 1);
+                c.bar.order.insert(at, Island::Button);
+            }
+        });
+    }
+
     /// Enter in a field, or the button next to it.
     pub fn submit(&mut self, f: Field) {
         let text = self.st.draft(f).trim().to_string();
@@ -581,6 +674,57 @@ impl App {
                     });
                 } else if !from.is_empty() {
                     self.say(tr("There is no such file"), &from);
+                }
+            }
+            Field::Game => {
+                let e = text.trim_matches('"').rsplit(['\\', '/']).next().unwrap_or("").to_string();
+                if e.is_empty() {
+                    return;
+                }
+                let e = if e.contains('.') { e } else { e + ".exe" };
+                clear(self);
+                self.set(|c| {
+                    if !c.games.exes.iter().any(|x| x.eq_ignore_ascii_case(&e)) {
+                        c.games.exes.push(e)
+                    }
+                });
+            }
+            Field::Command => {
+                let Some(new) = smooth_core::config::Command::parse(&text) else {
+                    if !text.is_empty() {
+                        self.say(tr("Write it like this"), tr("play=Steam, Discord"));
+                    }
+                    return;
+                };
+                clear(self);
+                let old = self.st.editing.take();
+                self.set(|c| {
+                    let v = &mut c.extras.commands;
+                    let at = v.iter().position(|x| Some(&x.word) == old.as_ref() || x.word.eq_ignore_ascii_case(&new.word));
+                    v.retain(|x| Some(&x.word) != old.as_ref() && !x.word.eq_ignore_ascii_case(&new.word));
+                    v.insert(at.unwrap_or(v.len()).min(v.len()), new);
+                });
+            }
+            Field::Profile => {
+                if !text.is_empty() {
+                    clear(self);
+                    self.set(|c| c.save_profile(&text));
+                    self.say(tr("Profile saved"), &text);
+                }
+            }
+            Field::Button => {
+                let t = text.trim_matches('"').to_string();
+                if t.is_empty() {
+                    return;
+                }
+                let path = std::path::Path::new(&t);
+                let id = if path.is_absolute() && path.is_file() { Some(t.clone()) } else { self.st.find_app(&t) };
+                match id {
+                    Some(id) => {
+                        clear(self);
+                        self.make_button(id);
+                    }
+                    None => self.say(tr("Not found"), &t),
                 }
             }
             Field::Name | Field::Font | Field::Github => self.set_field(None),

@@ -87,6 +87,7 @@ fn detail(st: &State, i: Island) -> String {
     match i {
         Island::Memory if s.mem_total > 0 => format!("{}, {}", percent(s.mem_used as f32 / s.mem_total as f32), bytes(s.mem_used)),
         Island::Cpu => percent(s.cpu),
+        Island::Gpu => percent(s.gpu),
         Island::Disk => s.disks.first().map_or(String::new(), |d| match st.cfg.bar.disk {
             DiskShows::Free => format!("{}: {} {}", d.letter, bytes(d.free), tr("free")),
             DiskShows::Activity => format!("{}: {} {}", d.letter, percent(d.busy), tr("active")),
@@ -124,18 +125,21 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             },
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
-            Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
+            Pill::Media => (st.track.as_ref().map(|t| if t.artist.is_empty() { t.title.clone() } else { format!("{} – {}", t.title, t.artist) })?, Act::Toggle(What::Home)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
         Island::Memory => w("Memory"),
         Island::Cpu => w("Processor"),
+        Island::Gpu => w("Graphics card"),
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
-        Island::Status | Island::Apps | Island::Tray => None,
+        Island::Mic => Some((if st.mic == Some(true) { tr("Microphone is muted") } else { tr("Mute the microphone") }.to_string(), Act::Mic)),
+        Island::Button if !st.cfg.bar.button.is_empty() => Some((st.app_name(&st.cfg.bar.button), Act::App(st.cfg.bar.button.clone()))),
+        Island::Status | Island::Apps | Island::Tray | Island::Button => None,
     }
 }
 
@@ -326,14 +330,15 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.gap(6.0);
             f.sized(&bytes(s.mem_used), &bytes(s.mem_total), 12.5, 400, c.dim);
         }
-        Island::Cpu => {
-            let v = st.stats.cpu;
-            f.icon(g::CPU, 15.0, c.dim);
+        Island::Cpu | Island::Gpu => {
+            let gpu = i == Island::Gpu;
+            let v = if gpu { st.stats.gpu } else { st.stats.cpu };
+            f.icon(if gpu { g::SCREEN } else { g::CPU }, 15.0, c.dim);
             f.gap(7.0);
             f.sized(&percent(v), "88%", 13.0, 600, c.text);
             f.gap(8.0);
             f.add(52.0, |ui, r| {
-                let mut h: Vec<f32> = st.cpu.iter().copied().collect();
+                let mut h: Vec<f32> = if gpu { &st.gpu } else { &st.cpu }.iter().copied().collect();
                 while h.len() < 30 {
                     h.insert(0, 0.0);
                 }
@@ -421,6 +426,28 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             f.gap(5.0);
             f.text(&span(st.screen.total(day)), 13.0, 600, c.text);
+        }
+        Island::Mic => {
+            let used = !st.in_use.microphone.is_empty();
+            let (glyph, col, word) = match st.mic {
+                Some(true) => (g::MIC_OFF, c.bad, tr("Muted")),
+                Some(false) => (g::MIC, if used { c.warn } else { c.text }, if used { tr("Live now") } else { tr("On") }),
+                None => (g::MIC_OFF, c.faint, tr("None")),
+            };
+            f.icon(glyph, 15.0, col);
+            f.gap(7.0);
+            f.text(word, 13.0, 600, col);
+        }
+        Island::Button => {
+            let id = &st.cfg.bar.button;
+            f.x = 0.0;
+            if !id.is_empty() {
+                let id = st.cfg.bar.icons.get(id).unwrap_or(id).clone();
+                f.gap(9.0);
+                f.add(24.0, |ui, r| ui.picture(&IconRef::App(id), r.center(24.0, 24.0)));
+                f.gap(9.0);
+            }
+            return;
         }
         Island::Wallpaper => {
             f.x = 5.0;

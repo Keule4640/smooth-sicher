@@ -233,8 +233,9 @@ process means nothing. An app counts as gone when its entry is, and only then do
 version once. It never installs anything by itself.
 
 A release counts if it is neither a draft nor a preview, its number is higher, and it has a file `smooth.exe` in this repository with a
-SHA-256 sum. The sum is the one GitHub works out for every uploaded file, and nothing is run before it matches. It guards against a broken download, not
-against somebody who can publish releases here; that would take a signature.
+SHA-256 sum. The sum is the one GitHub works out for every uploaded file, and nothing is run before it matches. The text of the release also has to hold an
+Ed25519 signature over the repository, the version, the size and the sum, made with a key whose public half is in `core/release.rs`. So being able to publish
+here is not enough to reach running copies. The signature is made away from GitHub, by `tools/sign-release.py`.
 
 A running program cannot be overwritten, but it can be renamed. So:
 
@@ -246,9 +247,6 @@ A running program cannot be overwritten, but it can be renamed. So:
 4. The new copy deletes `smooth.old.exe` once that is over.
 
 So two things have to stay as they are, because older versions rely on them: the name of the file in a release, and the answer to `--version`.
-
-GitHub answers “not found” for a repository that is not public. In that case Smooth asks `gh`, GitHub's own command line tool, if it is installed;
-it signs in by itself, and Smooth never sees a token.
 
 ## Files
 

@@ -30,6 +30,7 @@ pub enum Msg {
     Net(os::net::Net),
     Screens(Vec<os::power::Screen>),
     InUse(os::privacy::InUse),
+    Mic(Option<bool>),
     Notes(os::notify::Event),
     Tray(os::tray::Event),
     Windows(os::wins::Change),
@@ -55,17 +56,17 @@ pub enum Msg {
     Events(Vec<Event>),
     Github(Vec<(Date, u8, u32)>),
     Limits(Vec<Plan>, Found),
-    Release(crate::update::Answer),
-    /// How much of the new version is here, 0–1.
-    Fetched(f32),
-    /// It is in place, or what went wrong.
-    Updated(Result<(), String>),
     /// The threads of T3 Code, if they could be read.
     Agents(Option<Vec<Agent>>),
     /// A small picture of the desktop, its colour, and blurred ones for glass, by screen.
     Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
     Wallpapers(Vec<String>),
     ChosenIcon(String, String),
+    Release(crate::update::Answer),
+    /// How much of the new version is here, 0–1.
+    Fetched(f32),
+    /// It is in place, or what went wrong.
+    Updated(Result<(), String>),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
 }
@@ -306,7 +307,13 @@ pub fn weather(link: &Link, t: &Town) {
     thread("weather", move || link.send(Msg::Weather(os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))));
 }
 pub fn towns(link: &Link, name: &str) {
-    let lang = if smooth_core::i18n::polish() { "pl" } else { "en" };
+    let lang = if smooth_core::i18n::polish() {
+        "pl"
+    } else if smooth_core::i18n::german() {
+        "de"
+    } else {
+        "en"
+    };
     let url = format!("https://geocoding-api.open-meteo.com/v1/search?count=6&language={lang}&name={}", smooth_core::search::encode(name));
     let link = link.clone();
     thread("towns", move || link.send(Msg::Towns(os::web::get(&url).map(|j| feeds::towns(&j)).unwrap_or_default())));

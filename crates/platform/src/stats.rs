@@ -1,4 +1,5 @@
 //! Processor, memory, disks, network traffic. Read only while something shows them.
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Instant;
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -6,6 +7,7 @@ use windows::Win32::NetworkManagement::IpHelper::*;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::System::Ioctl::*;
+use windows::Win32::System::Performance::*;
 use windows::Win32::System::ProcessStatus::*;
 use windows::Win32::System::SystemInformation::*;
 use windows::Win32::System::Threading::*;
@@ -24,6 +26,9 @@ pub struct Disk {
 pub struct Stats {
     /// 0–1.
     pub cpu: f32,
+    /// The busiest part of the graphics card, 0–1, as Task Manager has it.
+    pub gpu: f32,
+    pub gpu_mem: u64,
     pub mem_used: u64,
     pub mem_total: u64,
     pub disks: Vec<Disk>,
@@ -38,6 +43,69 @@ pub struct Process {
     pub memory: u64,
 }
 
+static GPU: AtomicBool = AtomicBool::new(false);
+pub fn watch_gpu(on: bool) {
+    GPU.store(on, Relaxed);
+}
+/// The counters Windows keeps for graphics cards. Without them everything stays at zero.
+struct Gpu {
+    query: PDH_HQUERY,
+    load: PDH_HCOUNTER,
+    memory: PDH_HCOUNTER,
+    ok: bool,
+}
+impl Gpu {
+    fn new() -> Gpu {
+        let mut g = Gpu { query: Default::default(), load: Default::default(), memory: Default::default(), ok: false };
+        unsafe {
+            // By their English names, which work in every language of Windows.
+            g.ok = PdhOpenQueryW(None, 0, &mut g.query) == 0
+                && PdhAddEnglishCounterW(g.query, w!(r"\GPU Engine(*)\Utilization Percentage"), 0, &mut g.load) == 0
+                && PdhAddEnglishCounterW(g.query, w!(r"\GPU Adapter Memory(*)\Dedicated Usage"), 0, &mut g.memory) == 0;
+        }
+        g
+    }
+    fn read(&mut self) -> (f32, u64) {
+        if !self.ok || unsafe { PdhCollectQueryData(self.query) } != 0 {
+            return Default::default();
+        }
+        (busiest(&values(self.load)), values(self.memory).iter().map(|v| v.1).fold(0.0, f64::max) as u64)
+    }
+}
+impl Drop for Gpu {
+    fn drop(&mut self) {
+        if !self.query.is_invalid() {
+            unsafe { PdhCloseQuery(self.query) };
+        }
+    }
+}
+/// Every instance of a counter with its value.
+fn values(c: PDH_HCOUNTER) -> Vec<(String, f64)> {
+    unsafe {
+        let (mut size, mut n) = (0u32, 0u32);
+        if PdhGetFormattedCounterArrayW(c, PDH_FMT_DOUBLE, &mut size, &mut n, None) != PDH_MORE_DATA || size == 0 {
+            return vec![];
+        }
+        // The names follow the entries in the same block, which has to be aligned for these.
+        type Entry = PDH_FMT_COUNTERVALUE_ITEM_W;
+        let mut b: Vec<Entry> = vec![Default::default(); (size as usize).div_ceil(size_of::<Entry>())];
+        if PdhGetFormattedCounterArrayW(c, PDH_FMT_DOUBLE, &mut size, &mut n, Some(b.as_mut_ptr())) != 0 {
+            return vec![];
+        }
+        // 0 and 1 are good values, old and new.
+        b[..n as usize].iter().filter(|e| e.FmtValue.CStatus <= 1).filter_map(|e| Some((e.szName.to_string().ok()?, e.FmtValue.Anonymous.doubleValue))).collect()
+    }
+}
+/// `pid_4_luid_0x0_0x1_phys_0_eng_3_engtype_3D`: what all programs ask of one engine is added up, and the
+/// busiest engine stands for the card.
+fn busiest(all: &[(String, f64)]) -> f32 {
+    let mut engines = std::collections::HashMap::<&str, f64>::new();
+    for (name, v) in all {
+        *engines.entry(name.find("luid_").map_or(name.as_str(), |i| &name[i..])).or_default() += v;
+    }
+    (engines.into_values().fold(0.0, f64::max) / 100.0).clamp(0.0, 1.0) as f32
+}
+
 #[derive(Default)]
 pub struct Sampler {
     cpu: (u64, u64),
@@ -46,6 +114,7 @@ pub struct Sampler {
     drives: std::collections::HashMap<u32, (i64, i64)>,
     per_process: std::collections::HashMap<u32, u64>,
     process_total: u64,
+    gpu: Option<Gpu>,
 }
 
 fn ft(t: FILETIME) -> u64 {
@@ -80,7 +149,8 @@ impl Sampler {
         self.net = Some((rx, tx, now));
         let mut disks = disks();
         self.activity(&mut disks);
-        Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks, down, up }
+        let (gpu, gpu_mem) = if GPU.load(Relaxed) { self.gpu.get_or_insert_with(Gpu::new).read() } else { Default::default() };
+        Stats { gpu, gpu_mem, cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks, down, up }
     }
 
     /// Partitions of one drive share its activity, as in Task Manager.
@@ -209,6 +279,12 @@ pub fn disks() -> Vec<Disk> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn programs_on_one_engine_add_up() {
+        let v = |n: &str, x| (n.to_string(), x);
+        let all = [v("pid_1_luid_0x0_0x1_phys_0_eng_0_engtype_3D", 30.0), v("pid_2_luid_0x0_0x1_phys_0_eng_0_engtype_3D", 25.0), v("pid_2_luid_0x0_0x1_phys_0_eng_5_engtype_VideoDecode", 40.0)];
+        assert_eq!((busiest(&all), busiest(&[])), (0.55, 0.0));
+    }
     #[test]
     fn activity_is_the_time_not_idle() {
         assert_eq!(busy((0, 0), (75, 100)), 0.25);

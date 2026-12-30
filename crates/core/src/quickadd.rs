@@ -10,13 +10,13 @@ pub struct Entry {
 }
 
 const DAYS: [&[&str]; 7] = [
-    &["monday", "mon", "poniedziałek", "poniedzialek", "pon"],
-    &["tuesday", "tue", "wtorek", "wt"],
-    &["wednesday", "wed", "środa", "środę", "sroda", "srode", "śr"],
-    &["thursday", "thu", "czwartek", "czw"],
-    &["friday", "fri", "piątek", "piatek", "pt"],
-    &["saturday", "sat", "sobota", "sobotę", "sobote", "sob"],
-    &["sunday", "sun", "niedziela", "niedzielę", "niedziele", "nd"],
+    &["monday", "mon", "poniedziałek", "poniedzialek", "pon", "montag", "mo"],
+    &["tuesday", "tue", "wtorek", "wt", "dienstag", "di"],
+    &["wednesday", "wed", "środa", "środę", "sroda", "srode", "śr", "mittwoch", "mi"],
+    &["thursday", "thu", "czwartek", "czw", "donnerstag", "do"],
+    &["friday", "fri", "piątek", "piatek", "pt", "freitag", "fr"],
+    &["saturday", "sat", "sobota", "sobotę", "sobote", "sob", "samstag", "sa"],
+    &["sunday", "sun", "niedziela", "niedzielę", "niedziele", "nd", "sonntag", "so"],
 ];
 
 fn time(tok: &str) -> Option<i64> {
@@ -64,15 +64,18 @@ pub fn parse(text: &str, today: Date) -> Option<Entry> {
             }
             if let Some(m) = time(&low) {
                 minutes = Some(m);
+                if toks.get(i).is_some_and(|t| t.eq_ignore_ascii_case("uhr")) {
+                    i += 1;
+                }
                 drop_joiner(&mut words);
                 continue;
             }
         }
         if day == today {
             let hit = match low.as_str() {
-                "today" | "dzisiaj" | "dziś" | "dzis" => Some(today),
-                "tomorrow" | "jutro" => Some(today.add(1)),
-                "pojutrze" => Some(today.add(2)),
+                "today" | "heute" | "dzisiaj" | "dziś" | "dzis" => Some(today),
+                "tomorrow" | "morgen" | "jutro" => Some(today.add(1)),
+                "pojutrze" | "übermorgen" | "uebermorgen" => Some(today.add(2)),
                 _ => DAYS.iter().position(|n| n.contains(&low.as_str())).map(|wd| {
                     let ahead = (wd as i64 - today.weekday() as i64).rem_euclid(7);
                     today.add(if ahead == 0 { 7 } else { ahead })
@@ -91,7 +94,7 @@ pub fn parse(text: &str, today: Date) -> Option<Entry> {
 }
 
 fn drop_joiner(words: &mut Vec<&str>) {
-    if words.last().is_some_and(|w| ["at", "on", "o", "w", "we", "na", "@"].contains(&w.to_lowercase().as_str())) {
+    if words.last().is_some_and(|w| ["at", "on", "o", "w", "we", "na", "um", "am", "@"].contains(&w.to_lowercase().as_str())) {
         words.pop();
     }
 }
@@ -113,9 +116,9 @@ pub fn duration(text: &str) -> Option<i64> {
             return Some(());
         }
         let k = match unit.as_str() {
-            "h" | "hr" | "hour" | "hours" | "godz" | "g" => 3600,
-            "m" | "min" | "mins" | "minutes" | "minut" => 60,
-            "s" | "sec" | "secs" | "sek" => 1,
+            "h" | "hr" | "hour" | "hours" | "godz" | "g" | "std" | "stunde" | "stunden" => 3600,
+            "m" | "min" | "mins" | "minutes" | "minut" | "minute" | "minuten" => 60,
+            "s" | "sec" | "secs" | "sek" | "sekunden" => 1,
             _ => return None,
         };
         let secs = (num.replace(',', ".").parse::<f64>().ok()? * k as f64).round();
@@ -154,6 +157,7 @@ mod tests {
         let p = |s: &str| parse(s, t).map(|e| (e.title, e.day, e.minutes));
         assert_eq!(p("Dentist 3pm"), Some(("Dentist".into(), t, Some(900))));
         assert_eq!(p("Dentist at 3 pm tomorrow"), Some(("Dentist".into(), t.add(1), Some(900))));
+        assert_eq!(p("Zahnarzt morgen um 15:30 Uhr"), Some(("Zahnarzt".into(), t.add(1), Some(930))));
         assert_eq!(p("Dentysta jutro o 15:30"), Some(("Dentysta".into(), t.add(1), Some(930))));
         assert_eq!(p("Call Sam on Friday"), Some(("Call Sam".into(), t.add(1), None)));
         assert_eq!(p("Obiad w czwartek 12.00"), Some(("Obiad".into(), t.add(7), Some(720))));

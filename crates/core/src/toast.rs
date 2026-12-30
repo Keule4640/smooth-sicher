@@ -71,12 +71,10 @@ pub fn link(xml: &str) -> Option<String> {
     }
     attr(tag, "launch").filter(|l| is_link(l))
 }
-/// `ms-settings:…` or `https://…`, but no file and nothing that starts a program by its path.
+/// Only `https://…` and `ms-settings:…`. Any other scheme can start a program with whatever the sender likes.
 fn is_link(s: &str) -> bool {
-    let Some((scheme, _)) = s.split_once(':') else { return false };
-    // One letter is a drive.
-    let named = scheme.len() > 1 && scheme.starts_with(|c: char| c.is_ascii_alphabetic()) && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
-    named && !["file", "shell"].iter().any(|n| scheme.eq_ignore_ascii_case(n))
+    let starts = |p: &str| s.get(..p.len()).is_some_and(|b| b.eq_ignore_ascii_case(p));
+    starts("https://") || starts("ms-settings:")
 }
 
 fn attr(tag: &str, name: &str) -> Option<String> {
@@ -146,6 +144,13 @@ fn decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_notification_cannot_start_programs() {
+        for l in ["search-ms:query=x", "ms-msdt:/id", "steam://run/1", "C:\\x.exe", "http://a.b", "file:///c:/x.exe", "shell:startup", "https:/x"] {
+            assert!(!is_link(l), "{l}");
+        }
+        assert!(is_link("HTTPS://example.com/") && is_link("ms-settings:printers"));
+    }
     #[test]
     fn reads_the_words() {
         let xml = &r#"<toast launch="a>b"><visual><binding template="ToastGeneric"><text hint-maxLines="1"> Ola &amp; Jan </text><text/><text></text>

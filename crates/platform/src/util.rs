@@ -143,8 +143,19 @@ pub struct SystemLook {
     pub animations: bool,
     pub h24: bool,
     pub polish: bool,
+    pub german: bool,
     /// The accent colour of Windows as `0xrrggbb`. Programs with moving wallpapers can keep it in step with the picture.
     pub accent: Option<u32>,
+}
+impl SystemLook {
+    pub fn tongue(&self) -> smooth_core::i18n::Tongue {
+        use smooth_core::i18n::Tongue::*;
+        match (self.polish, self.german) {
+            (true, _) => Polish,
+            (_, true) => German,
+            _ => English,
+        }
+    }
 }
 pub fn system_look() -> SystemLook {
     const P: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
@@ -160,6 +171,7 @@ pub fn system_look() -> SystemLook {
             animations: anim.as_bool(),
             h24,
             polish: windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x15 || text(&lang).starts_with("pl"),
+            german: windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x07 || text(&lang).starts_with("de"),
             // Kept as 0xaabbggrr.
             accent: reg_u32(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\DWM", "AccentColor").map(|c| c.swap_bytes() >> 8),
         }
@@ -350,6 +362,15 @@ pub mod session {
     }
 }
 
+/// Whether the computer may fall asleep by itself. Has to be called from a thread that stays: Windows
+/// forgets the wish when that one ends. The screen may still go dark.
+pub fn keep_awake(on: bool) {
+    use windows::Win32::System::Power::*;
+    unsafe {
+        SetThreadExecutionState(if on { ES_CONTINUOUS | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS });
+    }
+}
+
 /// Hand memory that was freed, but kept at hand by the heaps, back to the system.
 pub fn give_back() {
     use windows::Win32::System::Memory::*;
@@ -365,5 +386,18 @@ mod tests {
     #[test]
     fn sums() {
         assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+}
+
+/// Called first thing: libraries come from the folder of Windows, never from the network or from
+/// whatever lies next to the program.
+pub fn harden() {
+    use windows::Win32::System::LibraryLoader::{SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32};
+    use windows::Win32::System::Threading::{ProcessImageLoadPolicy, SetProcessMitigationPolicy};
+    // NoRemoteImages, NoLowMandatoryLabelImages, PreferSystem32Images.
+    let flags: u32 = 0b111;
+    unsafe {
+        let _ = SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+        let _ = SetProcessMitigationPolicy(ProcessImageLoadPolicy, &flags as *const u32 as *const _, size_of::<u32>());
     }
 }

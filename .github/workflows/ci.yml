@@ -19,6 +19,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - run: rustup update stable --no-self-update && rustup default stable && rustup component add rustfmt clippy
       - uses: actions/cache@v4
         with:
@@ -31,14 +33,23 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked --keep-going
       - run: cargo test --workspace --locked
 
-  release:
+  # The program as it is released, only to see that it builds and starts. Nothing is kept or published.
+  build:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - run: rustup update stable --no-self-update && rustup default stable
-      - run: cargo build --release --locked -p smooth-shell
-      - run: target\release\smooth.exe --version
-      - uses: actions/upload-artifact@v4
         with:
-          name: smooth-x64
-          path: target/release/smooth.exe
+          persist-credentials: false
+      - run: rustup update stable --no-self-update && rustup default stable
+      # The equalizer of Smooth Player comes first: the program carries it inside.
+      - run: cargo build --release --locked -p smooth-player-klang
+      - run: cargo build --release --locked -p smooth-shell
+        env:
+          SMOOTH_KLANG: ${{ github.workspace }}\target\release\smooth_player_klang.dll
+      - name: It starts alone, without the library beside it
+        shell: bash
+        run: |
+          mkdir alone
+          cp target/release/smooth.exe alone/
+          v="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+          test "$(alone/smooth.exe --version | tr -d '\r')" = "Smooth $v"

@@ -79,7 +79,7 @@ pub fn draw(ui: &mut Ui) {
             ui.out.body = Some((a, h));
         }
         if !u.busy() {
-            let label = tr("All changes");
+            let label = if matches!(u.stage, Stage::Failed(_)) { tr("Download it yourself") } else { tr("All changes") };
             let w = ui.p.measure(label, 13.0, 600) + 26.0;
             // The words, not the invisible button, line up with what is above.
             foot.x -= 13.0;

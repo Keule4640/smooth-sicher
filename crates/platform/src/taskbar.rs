@@ -40,6 +40,16 @@ pub fn explorer_bars() -> Vec<HWND> {
     out
 }
 
+/// The window with the hidden tray icons. When it is open while the taskbar goes, nothing closes it any more.
+fn flyouts() -> Vec<HWND> {
+    let ours = |h: &HWND| {
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(*h, Some(&mut pid)) };
+        crate::util::process_path(pid).is_some_and(|p| p.to_lowercase().ends_with("\\explorer.exe"))
+    };
+    [w!("TopLevelWindowForXamlOverflowWindow"), w!("NotifyIconOverflowWindow")].into_iter().filter_map(|c| unsafe { FindWindowW(c, None) }.ok()).filter(ours).collect()
+}
+
 fn data(h: HWND) -> APPBARDATA {
     APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: h, ..Default::default() }
 }
@@ -108,7 +118,7 @@ pub fn cover() {
     if RETURNED.load(SeqCst) || !hidden() {
         return;
     }
-    for h in explorer_bars() {
+    for h in explorer_bars().into_iter().chain(flyouts()) {
         unsafe {
             if IsWindowVisible(h).as_bool() {
                 // Not waiting: if Explorer hangs, the bar must not hang with it.

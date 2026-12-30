@@ -4,7 +4,12 @@ use serde_json::Value;
 use std::fmt;
 
 /// Where releases come from.
-pub const REPO: &str = "fursonek/smooth";
+pub const REPO: &str = "Keule4640/smooth-sicher";
+/// Whoever holds the other half of this key makes the releases. A program without a signature by it is not touched, not
+/// even when it lies in the right place at GitHub.
+const KEY: &str = "78843bea0e8a6665736fc6edf40cb01ecf50d9ebb53a7023975ac6380ae4b476";
+/// Where the signature is in the text of a release; a comment, so that nobody has to look at it.
+const SIGNED: &str = "<!-- signature: ";
 /// The file of a release that is the program.
 const FILE: &str = "smooth.exe";
 /// Nothing this program has a reason to be bigger than.
@@ -41,9 +46,8 @@ pub enum Note {
 pub struct Release {
     pub version: Version,
     pub notes: Vec<Note>,
-    /// Where the program can be fetched, and the same for somebody who has signed in.
+    /// Where the program can be fetched.
     pub url: String,
-    pub api: String,
     pub size: u64,
     /// SHA-256 in small hexadecimal letters.
     pub sum: String,
@@ -52,6 +56,9 @@ pub struct Release {
 
 /// The answer of `/repos/…/releases/latest`. A release that lacks anything needed to check the file is none.
 pub fn read(json: &str) -> Option<Release> {
+    read_by(json, KEY)
+}
+fn read_by(json: &str, key: &str) -> Option<Release> {
     let v: Value = serde_json::from_str(json).ok()?;
     let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     if ["draft", "prerelease"].iter().any(|k| v.get(k).and_then(Value::as_bool).unwrap_or(false)) {
@@ -63,16 +70,28 @@ pub fn read(json: &str) -> Option<Release> {
         version: Version::parse(&text(&v, "tag_name"))?,
         notes: notes(&text(&v, "body")),
         url: text(file, "browser_download_url"),
-        api: text(file, "url"),
         size: file.get("size")?.as_u64()?,
         sum: digest.strip_prefix("sha256:")?.into(),
         page: text(&v, "html_url"),
     };
-    let ours = r.url.starts_with(&format!("https://github.com/{REPO}/releases/download/"))
-        && r.api.starts_with(&format!("https://api.github.com/repos/{REPO}/releases/assets/"))
-        && r.page.starts_with(&format!("https://github.com/{REPO}/releases/"));
+    let ours = r.url.starts_with(&format!("https://github.com/{REPO}/releases/download/")) && r.page.starts_with(&format!("https://github.com/{REPO}/releases/"));
     let whole = r.sum.len() == 64 && r.sum.bytes().all(|b| b.is_ascii_hexdigit()) && (1..=LARGEST).contains(&r.size);
-    (ours && whole).then_some(r)
+    (ours && whole && signed(&r, &text(&v, "body"), key)).then_some(r)
+}
+
+/// What is signed. The version belongs to it, or an old program could be passed off as a new one.
+fn statement(r: &Release) -> String {
+    format!("{REPO}\n{}\n{}\n{}\n", r.version, r.size, r.sum)
+}
+fn signed(r: &Release, body: &str, key: &str) -> bool {
+    let bytes = |s: &str| (s.is_ascii() && s.len() % 2 == 0).then(|| (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect::<Option<Vec<u8>>>()).flatten();
+    let check = || {
+        let hex = body.split_once(SIGNED)?.1.split_once(" -->")?.0;
+        let sign = ed25519_compact::Signature::from_slice(&bytes(hex)?).ok()?;
+        let key = ed25519_compact::PublicKey::from_slice(&bytes(key)?).ok()?;
+        key.verify(statement(r), &sign).ok()
+    };
+    check().is_some()
 }
 
 /// The Markdown of a release as plain lines.
@@ -155,16 +174,28 @@ mod tests {
 
     fn answer(change: impl Fn(&mut Value)) -> Option<Release> {
         let mut v = serde_json::json!({
-            "tag_name": "v0.3.0", "draft": false, "prerelease": false, "html_url": "https://github.com/fursonek/smooth/releases/tag/v0.3.0",
+            "tag_name": "v0.3.0", "draft": false, "prerelease": false, "html_url": "https://github.com/Keule4640/smooth-sicher/releases/tag/v0.3.0",
             "body": "## New\r\n\r\n- **Updates** from the [program](https://x.y/z) itself,\r\n  with `notes`\r\n* Second\r\n\r\nThanks!\r\n",
             "assets": [{
                 "name": "smooth.exe", "size": 3000000, "digest": "sha256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD",
-                "url": "https://api.github.com/repos/fursonek/smooth/releases/assets/1",
-                "browser_download_url": "https://github.com/fursonek/smooth/releases/download/v0.3.0/smooth.exe",
+                "url": "https://api.github.com/repos/Keule4640/smooth-sicher/releases/assets/1",
+                "browser_download_url": "https://github.com/Keule4640/smooth-sicher/releases/download/v0.3.0/smooth.exe",
             }],
         });
+        let sum = v["assets"][0]["digest"].as_str().unwrap()[7..].to_lowercase();
+        sign(&mut v, &format!("{REPO}\n0.3.0\n3000000\n{sum}\n"));
         change(&mut v);
-        read(&v.to_string())
+        read_by(&v.to_string(), &hex(&*pair().pk))
+    }
+    fn hex(b: &[u8]) -> String {
+        b.iter().map(|b| format!("{b:02x}")).collect()
+    }
+    fn pair() -> ed25519_compact::KeyPair {
+        ed25519_compact::KeyPair::from_seed(ed25519_compact::Seed::new([7; 32]))
+    }
+    fn sign(v: &mut Value, what: &str) {
+        let body = format!("{}\r\n{SIGNED}{} -->\r\n", v["body"].as_str().unwrap(), hex(&*pair().sk.sign(what, None)));
+        v["body"] = body.into();
     }
 
     #[test]
@@ -192,9 +223,24 @@ mod tests {
         assert_eq!(answer(|v| v["assets"][0]["digest"] = Value::Null), None);
         assert_eq!(answer(|v| v["assets"][0]["digest"] = "sha256:12".into()), None);
         assert_eq!(answer(|v| v["assets"][0]["size"] = (1u64 << 40).into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "https://github.com/fursonek/smooth-shell/releases/download/v0.3.0/smooth.exe".into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "http://github.com/fursonek/smooth/releases/download/v0.3.0/smooth.exe".into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "https://github.com/Keule4640/smooth-sicher2/releases/download/v0.3.0/smooth.exe".into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "http://github.com/Keule4640/smooth-sicher/releases/download/v0.3.0/smooth.exe".into()), None);
         assert_eq!(read(r#"{"message": "Not Found"}"#), None);
+    }
+    /// The right place is not enough: without the signature for exactly this file and version there is nothing to install.
+    #[test]
+    fn not_signed() {
+        assert_eq!(answer(|v| v["body"] = "Nothing here".into()), None);
+        assert_eq!(answer(|v| v["body"] = format!("{SIGNED}zz -->").into()), None);
+        assert_eq!(answer(|v| v["body"] = format!("{SIGNED}ä -->").into()), None);
+        assert_eq!(answer(|v| v["tag_name"] = "v0.4.0".into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["size"] = 3_000_001.into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["digest"] = format!("sha256:{}", "0".repeat(64)).into()), None);
+        // Signed, but by somebody else.
+        let v = std::cell::RefCell::new(String::new());
+        assert!(answer(|x| *v.borrow_mut() = x.to_string()).is_some());
+        assert_eq!(read(&v.borrow()), None);
+        assert_eq!(hex(&*pair().pk).len(), KEY.len());
     }
     #[test]
     fn told_once() {

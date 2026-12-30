@@ -1,3 +1,84 @@
+> **Das hier ist eine abgeänderte Version von [fursonek/smooth](https://github.com/fursonek/smooth).** Sie wurde nicht vom Entwickler des Originals
+> gemacht und wird nicht von ihm unterstützt. Bitte melde Probleme mit dieser Version nicht dort. Sie baut auf Smooth 0.5.0 auf (Commit
+> 54532c4) und wird seit dem 26.12.2026 verändert. Lizenz: [GNU GPL, Version 3](LICENSE), wie beim Original.
+>
+> **English:** This is a modified version of [fursonek/smooth](https://github.com/fursonek/smooth), based on 0.5.0 (commit 54532c4) and changed since
+> 2026-12-26. It is neither made nor supported by the author of the original, so please do not report its problems there. It adds German,
+> a media player, more islands and settings, app icons in the accent colour, and updates that are signed and installed only after a click. Licence: GPL-3.0.
+
+**Was ist hier anders als im Original?**
+
+- Smooth gibt es auch auf Deutsch.
+- Smooth Player ist dabei: ein Player für Videos und Musik im gleichen Aussehen, in derselben Datei. Er wird mit Smooth installiert und aktualisiert.
+- App-Symbole erscheinen in deiner Akzentfarbe. Das lässt sich unter *Einstellungen → Aussehen* ausschalten.
+- Neue Inseln: Grafikkarte, Mikrofon und ein eigener Knopf. Jeder Bildschirm kann andere Inseln zeigen.
+- Beim Spielen: Smooth kann weiterlaufen, still sein oder volle Leistung einschalten.
+- Neu sind auch: PC wach halten, Nachfrage vor dem Ausschalten, Desktop zeigen, dunkel nach Uhrzeit, Erinnerung an Pausen, Profile, eigene
+  Befehle und eine Sicherung der Einstellungen.
+- Kopiertes wird nach einer Weile vergessen (am Anfang nach einem Tag), und du kannst das Merken kurz anhalten.
+- Vorsichtiger: Updates brauchen eine gültige Signatur. Smooth ruft keine PowerShell und beim Entfernen keinen versteckten Befehl auf. Mitteilungen
+  öffnen nur `https://`- und `ms-settings:`-Links. Die Leiste lädt Programmteile nur aus dem Windows-Ordner.
+
+## Installieren
+
+Du brauchst Windows 11 auf einem normalen PC (x64).
+
+1. Lade `smooth.exe` von [Releases](https://github.com/Keule4640/smooth-sicher/releases/latest) herunter. Nimm sie nur von dort.
+2. Öffne den Ordner mit der Datei, klicke mit der rechten Maustaste auf eine freie Stelle und wähle *In Terminal öffnen*.
+3. Gib das ein und drücke Enter:
+
+```
+.\smooth.exe --install
+```
+
+Smooth kopiert sich dann zu deinen Programmen, legt eine Verknüpfung an und startet. Administratorrechte braucht es nicht. Willst du es erst
+ausprobieren, nimm `.\smooth.exe --try`: Deine normale Taskleiste bleibt dabei, wie sie ist.
+
+**Windows warnt vielleicht.** Die Datei hat kein gekauftes Zertifikat, deshalb kennt Windows den Herausgeber nicht. Schalte wegen Smooth **niemals deinen
+Virenscanner aus**. Meldet er die Datei als gefährlich, starte sie nicht. Ob deine Datei wirklich die von hier ist, zeigt
+`Get-FileHash .\smooth.exe`: Die lange Zahl muss dieselbe sein wie die neben `smooth.exe` auf der Seite des Release.
+
+**Du hast schon eine Version vor 0.9.0?** Die kann sich noch nicht selbst aktualisieren. Installiere 0.9.0 einmal wie oben, danach geht es per Klick.
+
+**Smooth Player** wird gleich mit installiert. Du startest ihn im Startmenü unter *Smooth Player* oder in Smooth unter *Einstellungen → Info*. Dort kannst
+du auch einstellen, dass Videos und Musik immer damit aufgehen.
+
+Zum Entfernen: *Installierte Apps* in Windows, oder `smooth.exe --uninstall`. Smooth fragt dabei, ob Smooth Player auch weg soll. Deine Videos und deine
+Musik bleiben in jedem Fall.
+
+## Updates
+
+Smooth schaut ein paar Mal am Tag bei GitHub nach, ob es eine neue Version gibt. Wenn ja, sagt die Pille Bescheid. Ein Klick zeigt, was neu ist, und erst
+mit *Jetzt aktualisieren* wird die neue Version geladen und gestartet. **Ohne deinen Klick wird nichts installiert.**
+
+Vorher prüft Smooth die Signatur, eine Art fälschungssichere Unterschrift. Passt sie nicht genau zu dieser Datei und dieser Version, bietet Smooth das
+Update gar nicht erst an. Startet eine neue Version nicht, kommt die alte von selbst zurück.
+
+Du willst das nicht? Schalte *Einstellungen → Info → Nach neuen Versionen suchen* aus. Dann fragt Smooth nur noch, wenn du selbst nachsehen lässt.
+
+## Was gespeichert und gesendet wird
+
+**Gespeichert** wird nur auf deinem PC, in `%LOCALAPPDATA%\Smooth`: Einstellungen, Aufgaben, Termine, Bildschirmzeit und was du kopiert hast, auch
+Bilder. Das Merken von Kopiertem kannst du ausschalten. Was Passwort-Manager als privat markieren, merkt sich Smooth nicht. Smooth Player merkt sich in
+`%LOCALAPPDATA%\SmoothPlayer` seine Einstellungen, was du abgespielt hast und deine Favoriten. Stürzt Smooth ab, schreibt es eine `crash.txt`. Sie
+wird nirgendwohin geschickt.
+
+**Gesendet** wird nur das hier. Es gibt kein Konto, keine Werbung und keine Statistik über dich.
+
+| Wofür | Was, und an wen | Von Anfang an? |
+|---|---|---|
+| Neue Versionen | eine Anfrage an GitHub; GitHub sieht dabei wie bei jedem Besuch deine IP-Adresse, dazu Name und Version des Programms | ja, abschaltbar |
+| Wetter | der Ort, den du eintippst, und seine Koordinaten, an [Open-Meteo](https://open-meteo.com) | nein |
+| GitHub-Aktivität | der GitHub-Name, den du einträgst, an GitHub | nein |
+| Kalender | ein Abruf der `.ics`-Adressen, die du einträgst | nein |
+| KI-Limits | ein Abruf der `https://`-Adressen, die du einträgst | nein |
+
+Websuchen und Links öffnen sich in deinem Browser. Dort gelten die Regeln der jeweiligen Seite.
+
+---
+
+*Ab hier folgt die Beschreibung des Originals auf Englisch, angepasst, wo sie für diese Version nicht mehr stimmte.*
+
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
 <h1 align="center">Smooth</h1>
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
@@ -7,7 +88,7 @@
 Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
 written in Rust, drawn by the compositor that Windows itself uses. No browser engine, no background service, no account.
 
-> **State: 0.5, early.** It runs, and it is careful with your taskbar, but it is young, so expect
+> **State: early.** It runs, and it is careful with your taskbar, but it is young, so expect
 > rough edges. `smooth --try` starts it next to the normal taskbar and changes nothing.
 
 ## What it does
@@ -61,7 +142,7 @@ mode, colour picker, night light, and the icons other programs keep in the notif
 
 ![Light theme: weather, home panel and Start](docs/images/light.jpg)
 
-Colours follow the wallpaper. There is a dark and a light theme, English and Polish, keyboard control everywhere, names
+Colours follow the wallpaper. There is a dark and a light theme, English, German and Polish, keyboard control everywhere, names
 and values for screen readers, and no movement when Windows is told to show no animations.
 
 | Keys | |
@@ -100,7 +181,7 @@ Replacing a part of the system is only acceptable if it can never leave you with
 
 ## Getting it
 
-Download `smooth.exe` from the [latest release](https://github.com/fursonek/smooth/releases/latest). It is one file:
+Download `smooth.exe` from the [latest release](https://github.com/Keule4640/smooth-sicher/releases/latest). It is one file:
 
 ```
 smooth.exe --try        beside the Windows taskbar, no keys taken
@@ -108,21 +189,26 @@ smooth.exe              the real thing
 smooth.exe --install    copies it to your programs, with a shortcut
 ```
 
-The file is not signed, so Windows may warn about it the first time. To build it yourself, get [Rust](https://rustup.rs) and the
+`--install` also brings Smooth Player. Start it from the Start menu (*Smooth Player*) or in Smooth under *Settings → About*. Uninstalling Smooth asks
+whether the player should go too.
+
+The file has no certificate that Windows knows, so Windows may warn about it the first time. Never switch off your virus scanner for it. To build it yourself, get [Rust](https://rustup.rs) and the
 Visual Studio C++ build tools, and run `cargo build --release`; the program is then in `target\release`.
+How the equalizer of the player gets into it is in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 `--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it. Settings, to-dos and the rest live in
 `%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand.
 
-Needs Windows 11 on x64. So far it has run on one build of Windows, 26300.
+Needs Windows 11 on x64.
 
 **Updates** come from inside. When there is a new version, the pill says so; a click shows what is new, and *Update now* brings
 it. Smooth is back within a second or two, with a running timer still running. If the new version does not start, the old one takes its place
-again. Nothing is installed without that click, and *Settings → About* has a switch to stop looking.
+again. Nothing is installed without that click, nor without a valid signature by the key built into the program, and *Settings → About* has a
+switch to stop looking. Versions before 0.9.0 cannot update themselves; install 0.9.0 over them once.
 
 ## What it costs
 
-Release build, Ryzen 7 9800X3D, Radeon RX 7900 XTX, Windows 11 build 26300, December 2026:
+Measured by the author of the original with its version 0.5.0; this version has not been measured and is bigger. Release build, Ryzen 7 9800X3D, Radeon RX 7900 XTX, Windows 11 build 26300, December 2026:
 
 | | |
 |---|---|
@@ -144,14 +230,14 @@ else talks to the network only once you switch it on:
 
 | | |
 |---|---|
-| New versions | nothing about you or your computer, to [GitHub](https://github.com/fursonek/smooth/releases) |
+| New versions | nothing about you or your computer, to [GitHub](https://github.com/Keule4640/smooth-sicher/releases) |
 | Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add |
 | AI plan limits | the `https://` addresses you add, if any |
 
 Login codes are found by looking at notifications on your computer, and stay there. The clipboard list, pictures included, is
-a folder on your computer and nothing else. It can be switched off, and leaves out what password managers mark as private. AI plan limits come from files T3 Code and Codex keep on your computer and from the
+a folder on your computer and nothing else. It can be switched off, forgets things after a day unless you choose otherwise, and leaves out what password managers mark as private. AI plan limits come from files T3 Code and Codex keep on your computer and from the
 status line of Claude Code, which you can connect in the settings; Smooth never signs in anywhere for them. The pictures of
 people in notifications come from the list of notifications Windows keeps.
 
@@ -190,6 +276,8 @@ may be left out. For several accounts, give a list of these, or `{"accounts": [.
 | [`crates/core`](crates/core) | everything decided without asking Windows; fully unit-tested |
 | [`crates/platform`](crates/platform) | windows, sound, media, notifications, network, taskbar |
 | [`crates/shell`](crates/shell) | the program |
+| [`crates/player`](crates/player) | Smooth Player |
+| [`crates/sound`](crates/sound) | its equalizer |
 
 [docs/DESIGN.md](docs/DESIGN.md) explains how it works and why. [CONTRIBUTING.md](CONTRIBUTING.md) says how to change it.
 The film and the banner above are code too: see [`film`](film).
@@ -197,6 +285,6 @@ The film and the banner above are code too: see [`film`](film).
 ## Licence
 
 The program is free software under the [GNU GPL, version 3](LICENSE). `motion`, `shapes` and `compose` can be used in anything, under
-MIT or Apache 2.0. Weather data by [Open-Meteo](https://open-meteo.com), CC BY 4.0.
+MIT or Apache 2.0. The original is [fursonek/smooth](https://github.com/fursonek/smooth) by its contributors. Weather data by [Open-Meteo](https://open-meteo.com), CC BY 4.0.
 
 Smooth is an independent project, not affiliated with or endorsed by Microsoft. Windows is a trademark of Microsoft.

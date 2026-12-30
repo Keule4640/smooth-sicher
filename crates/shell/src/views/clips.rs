@@ -34,7 +34,12 @@ pub fn draw(ui: &mut Ui) {
     let sorts: Vec<_> = Sort::ALL.iter().map(|s| (sort_name(*s).to_string(), *s == st.sort, Act::Sort(*s))).collect();
     let w: f32 = sorts.iter().map(|s| ui.p.measure(&s.0, 12.5, 600) + 26.0).fold(0.0, f32::max) * sorts.len() as f32;
     ui.segments(top.cut_right(w.min(top.w * 0.55)), &sorts);
-    top.cut_right(10.0);
+    top.cut_right(8.0);
+    let b = top.cut_right(34.0).center(32.0, 32.0);
+    let paused = st.clips_paused();
+    ui.icon_button(b, if paused { g::PLAY } else { g::PAUSE }, if paused { tr("Remember copied things again") } else { tr("Do not remember anything for 10 minutes") }, Act::ClipPause).role =
+        Role::Toggle(paused);
+    top.cut_right(8.0);
     ui.field(top, Field::Clips, tr("Search what you copied"), Some(g::SEARCH), 15.0);
     a.cut_top(12.0);
 

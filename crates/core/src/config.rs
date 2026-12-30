@@ -50,12 +50,30 @@ choice!(
     DiskShows { Free, Activity }
 );
 choice!(Glass { Live, Wallpaper, Solid });
-choice!(Theme { Dark, Light, Auto });
+choice!(
+    /// `Clock`: dark in the evening and at night.
+    Theme { Dark, Light, Auto, Clock }
+);
+choice!(
+    /// How long copied things are remembered. Pinned ones stay.
+    Keep { Day, Hour, Week, Month, Forever }
+);
+impl Keep {
+    pub fn seconds(self) -> Option<i64> {
+        match self {
+            Keep::Hour => Some(3600),
+            Keep::Day => Some(86400),
+            Keep::Week => Some(7 * 86400),
+            Keep::Month => Some(30 * 86400),
+            Keep::Forever => None,
+        }
+    }
+}
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
-choice!(Lang { Auto, En, Pl });
+choice!(Lang { Auto, En, Pl, De });
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
@@ -98,6 +116,7 @@ pub enum Island {
     Apps,
     Memory,
     Cpu,
+    Gpu,
     Disk,
     Network,
     Ai,
@@ -105,11 +124,30 @@ pub enum Island {
     ScreenTime,
     Wallpaper,
     Tray,
+    /// The microphone, and a click to mute it.
+    Mic,
+    /// One program of the user's choice.
+    Button,
 }
 
 impl Island {
-    pub const ALL: &'static [Island] =
-        &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper, Island::Tray];
+    pub const ALL: &'static [Island] = &[
+        Island::Status,
+        Island::Pill,
+        Island::Apps,
+        Island::Memory,
+        Island::Cpu,
+        Island::Gpu,
+        Island::Disk,
+        Island::Network,
+        Island::Ai,
+        Island::Github,
+        Island::ScreenTime,
+        Island::Wallpaper,
+        Island::Mic,
+        Island::Button,
+        Island::Tray,
+    ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
@@ -129,11 +167,14 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    pub extras: Extras,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct General {
+    /// Ask GitHub for new versions.
+    pub updates: bool,
     pub language: Lang,
     pub name: String,
     pub size: Size,
@@ -146,8 +187,10 @@ pub struct General {
     pub clock: Clock,
     pub week_starts_monday: bool,
     pub welcomed: bool,
-    /// Ask GitHub for new versions.
-    pub updates: bool,
+    /// Keep the computer from falling asleep by itself.
+    pub awake: bool,
+    /// A question before shutting down and the like.
+    pub ask_first: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -159,11 +202,16 @@ pub struct Look {
     pub tint: f32,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
+    /// Hours between which `Theme::Clock` is dark.
+    pub dark_from: i64,
+    pub dark_to: i64,
     pub font: String,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
     pub marquee: bool,
     pub album_colour: bool,
+    /// App icons in shades of the accent.
+    pub icon_colour: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -171,7 +219,13 @@ pub struct Look {
 pub struct Bar {
     pub edge: Edge,
     pub order: Vec<Island>,
+    /// For islands that are switched off: what stood before them, so that they come back there.
+    pub places: BTreeMap<Island, Vec<Island>>,
     pub all_screens: bool,
+    /// Islands that are left out on a screen, by the name Windows has for it.
+    pub hidden_on: BTreeMap<String, Vec<Island>>,
+    /// What the island `Button` opens: an app id or a path.
+    pub button: String,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
     /// Open panels beside the bar without moving its islands.
@@ -195,6 +249,34 @@ pub struct Bar {
 }
 
 impl Bar {
+    /// On or off. It comes back where it was.
+    pub fn switch(&mut self, i: Island) {
+        if let Some(at) = self.order.iter().position(|o| *o == i) {
+            if !i.fixed() {
+                self.places.insert(i, self.order[..at].to_vec());
+                self.order.remove(at);
+            }
+            return;
+        }
+        let at = match self.places.remove(&i) {
+            // After the nearest of them that is still there.
+            Some(before) => before.iter().rev().find_map(|b| self.order.iter().position(|o| o == b)).map_or(0, |n| n + 1),
+            None => self.order.len(),
+        };
+        self.order.insert(at, i);
+    }
+    /// One place to the left or right. `seen` says which islands are there to be passed; the others do not count.
+    pub fn shifted(&self, i: Island, right: bool, seen: impl Fn(Island) -> bool) -> Option<Vec<Island>> {
+        let at = self.order.iter().position(|o| *o == i)?;
+        let to = if right { (at + 1..self.order.len()).find(|n| seen(self.order[*n]))? } else { (0..at).rev().find(|n| seen(self.order[*n]))? };
+        let mut order = self.order.clone();
+        crate::layout::move_item(&mut order, at, to);
+        Some(order)
+    }
+    /// The tray and the own button are nothing as long as nothing is in them.
+    pub fn empty(&self, i: Island) -> bool {
+        i == Island::Tray && self.tray_pins.is_empty() || i == Island::Button && self.button.is_empty()
+    }
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
@@ -252,6 +334,8 @@ pub struct Alerts {
     pub agents: Agents,
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
+    /// Remind of a break after so many minutes at the computer; 0 never.
+    pub rest: i64,
     pub muted: Vec<String>,
 }
 
@@ -259,6 +343,10 @@ pub struct Alerts {
 #[serde(default)]
 pub struct Games {
     pub step_aside: bool,
+    /// No notifications while playing; afterwards the pill says how many there were.
+    pub quiet: bool,
+    /// Switch Windows to its fastest mode while playing.
+    pub performance: bool,
     pub exes: Vec<String>,
 }
 
@@ -268,6 +356,7 @@ pub struct Feeds {
     pub github: String,
     pub calendars: Vec<String>,
     pub clipboard: bool,
+    pub keep: Keep,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -286,9 +375,95 @@ pub struct Ai {
     pub accounts: BTreeMap<String, Seat>,
 }
 
+/// A word that starts several things at once.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Command {
+    pub word: String,
+    /// Names of apps, paths, or addresses.
+    pub run: Vec<String>,
+}
+impl Command {
+    /// `play = Steam, Discord, Spotify`
+    pub fn parse(s: &str) -> Option<Command> {
+        let (word, rest) = s.split_once('=')?;
+        let run: Vec<String> = rest.split(',').map(|t| t.trim().trim_matches('"').to_string()).filter(|t| !t.is_empty()).take(12).collect();
+        let word = word.trim().to_string();
+        (!word.is_empty() && !run.is_empty()).then_some(Command { word, run })
+    }
+    pub fn text(&self) -> String {
+        format!("{} = {}", self.word, self.run.join(", "))
+    }
+}
+/// How everything looks, under a name.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Profile {
+    pub name: String,
+    pub quiet: bool,
+    pub order: Vec<Island>,
+    pub look: Look,
+    pub hidden_on: BTreeMap<String, Vec<Island>>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Extras {
+    pub commands: Vec<Command>,
+    pub profiles: Vec<Profile>,
+}
+impl Config {
+    /// Keep how things are now under this name.
+    pub fn save_profile(&mut self, name: &str) {
+        let p = Profile { name: name.into(), quiet: self.alerts.do_not_disturb, order: self.bar.order.clone(), look: self.look.clone(), hidden_on: self.bar.hidden_on.clone() };
+        self.add_profile(p);
+    }
+    fn add_profile(&mut self, p: Profile) {
+        match self.extras.profiles.iter_mut().find(|x| x.name.eq_ignore_ascii_case(&p.name)) {
+            Some(x) => *x = p,
+            None => self.extras.profiles.push(p),
+        }
+    }
+    pub fn use_profile(&mut self, name: &str) {
+        let Some(p) = self.extras.profiles.iter().find(|p| p.name == name).cloned() else { return };
+        self.alerts.do_not_disturb = p.quiet;
+        self.bar.order = p.order;
+        self.bar.hidden_on = p.hidden_on;
+        self.look = p.look;
+    }
+    /// Three to begin with, made from how things are now.
+    pub fn sample_profiles(&mut self, work: &str, play: &str, evening: &str) {
+        use Island::*;
+        let base = |name: &str, quiet, order: &[Island]| Profile { name: name.into(), quiet, order: order.to_vec(), look: self.look.clone(), hidden_on: self.bar.hidden_on.clone() };
+        let mut a = base(work, false, &[Memory, Cpu, Status, Pill, Apps, Mic, ScreenTime]);
+        a.look.accent = "#7aa2f7".into();
+        let mut b = base(play, true, &[Memory, Cpu, Gpu, Status, Pill, Apps, Mic, Network]);
+        (b.look.accent, b.look.theme) = ("#fb7185".into(), Theme::Dark);
+        let mut c = base(evening, true, &[Status, Pill, Apps]);
+        (c.look.accent, c.look.theme, c.look.style) = ("#fb923c".into(), Theme::Dark, MotionStyle::Calm);
+        for mut p in [a, b, c] {
+            if !self.bar.button.is_empty() {
+                p.order.push(Button);
+            }
+            self.add_profile(p);
+        }
+    }
+}
+impl Look {
+    /// Whether it is dark by the clock, at so many minutes after midnight.
+    pub fn night(&self, minutes: i64) -> bool {
+        let (h, from, to) = (minutes / 60, self.dark_from, self.dark_to);
+        if from <= to {
+            (from..to).contains(&h)
+        } else {
+            h >= from || h < to
+        }
+    }
+}
+
 impl Default for General {
     fn default() -> Self {
         Self {
+            updates: true,
             language: Lang::Auto,
             name: String::new(),
             size: Size::Normal,
@@ -300,7 +475,8 @@ impl Default for General {
             clock: Clock::Auto,
             week_starts_monday: true,
             welcomed: false,
-            updates: true,
+            awake: false,
+            ask_first: true,
         }
     }
 }
@@ -311,11 +487,14 @@ impl Default for Look {
             glass: Glass::Live,
             tint: 0.62,
             accent: String::new(),
+            dark_from: 19,
+            dark_to: 7,
             font: String::new(),
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
             marquee: true,
             album_colour: true,
+            icon_colour: true,
         }
     }
 }
@@ -324,8 +503,11 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, Gpu, Status, Pill, Apps, Ai],
+            places: BTreeMap::new(),
             all_screens: true,
+            hidden_on: BTreeMap::new(),
+            button: String::new(),
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
             hide: Hide::Never,
@@ -360,17 +542,17 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, rest: 0, muted: vec![] }
     }
 }
 impl Default for Games {
     fn default() -> Self {
-        Self { step_aside: true, exes: vec![] }
+        Self { step_aside: true, quiet: true, performance: false, exes: vec![] }
     }
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true }
+        Self { github: String::new(), calendars: vec![], clipboard: true, keep: Keep::Day }
     }
 }
 
@@ -419,6 +601,7 @@ impl Config {
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
+            extras: section(&t, "extras"),
         };
         c.repair();
         c
@@ -436,6 +619,13 @@ impl Config {
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
+        self.look.dark_from = self.look.dark_from.clamp(0, 23);
+        self.look.dark_to = self.look.dark_to.clamp(0, 23);
+        self.alerts.rest = self.alerts.rest.clamp(0, 600);
+        for v in self.bar.hidden_on.values_mut() {
+            v.retain(|i| !i.fixed());
+        }
+        self.bar.hidden_on.retain(|_, v| !v.is_empty());
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }
@@ -457,6 +647,34 @@ impl Config {
 mod tests {
     use super::*;
     #[test]
+    fn islands_move_and_come_back() {
+        use Island::*;
+        let mut b = Bar { order: vec![Memory, Cpu, Gpu, Status, Pill, Apps, Mic], ..Default::default() };
+        let all = b.order.clone();
+        b.switch(Cpu);
+        assert_eq!(b.order, [Memory, Gpu, Status, Pill, Apps, Mic]);
+        b.switch(Cpu);
+        assert_eq!(b.order, all);
+        // Its neighbour is gone in the meantime, or it was the first.
+        b.switch(Gpu);
+        b.switch(Cpu);
+        b.switch(Gpu);
+        assert_eq!(b.order, [Memory, Gpu, Status, Pill, Apps, Mic]);
+        b.switch(Memory);
+        b.switch(Memory);
+        assert_eq!(b.order[0], Memory);
+        // The bar itself stays, and what was never there goes to the end.
+        b.switch(Pill);
+        b.switch(Disk);
+        assert_eq!(b.order, [Memory, Gpu, Status, Pill, Apps, Mic, Disk]);
+        assert_eq!(b.shifted(Disk, false, |i| i != Mic).unwrap(), [Memory, Gpu, Status, Pill, Disk, Apps, Mic]);
+        assert_eq!(b.shifted(Memory, true, |_| true).unwrap()[..2], [Gpu, Memory]);
+        assert_eq!((b.shifted(Memory, false, |_| true), b.shifted(Disk, true, |_| true), b.shifted(Cpu, true, |_| true)), (None, None, None));
+        let mut c = Config { bar: b, ..Default::default() };
+        c.bar.switch(Mic);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+    #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");
         assert!(!c.bar.middle_click_closes);
@@ -466,6 +684,35 @@ mod tests {
         assert!(!saved.bar.magnify);
     }
 
+    #[test]
+    fn commands_and_profiles() {
+        let c = Command::parse(" zocken = Steam, \"C:\\x y.exe\", ,https://a.b/?q=1 ").unwrap();
+        assert_eq!((c.word.as_str(), c.run.len()), ("zocken", 3));
+        assert_eq!(Command::parse(&c.text()), Some(c.clone()));
+        assert!(["", "x", "= a", "x = ", "x = ,"].iter().all(|s| Command::parse(s).is_none()));
+        let mut a = Config::default();
+        a.extras.commands.push(c);
+        a.bar.hidden_on.insert(r"\\.\DISPLAY2".into(), vec![Island::Cpu, Island::Pill]);
+        a.look.accent = "#123456".into();
+        a.repair();
+        assert_eq!(a.bar.hidden_on[r"\\.\DISPLAY2"], [Island::Cpu]);
+        a.save_profile("Eins");
+        a.sample_profiles("Arbeit", "Zocken", "Abend");
+        let mut b = Config::parse(&toml::to_string_pretty(&a).unwrap());
+        assert_eq!(a, b);
+        b.use_profile("Abend");
+        b.repair();
+        assert!(b.alerts.do_not_disturb && !b.bar.order.contains(&Island::Cpu) && b.bar.order.contains(&Island::Apps));
+        b.use_profile("Eins");
+        assert_eq!((b.look, b.bar), (a.look, a.bar));
+    }
+    #[test]
+    fn dark_by_the_clock() {
+        let mut l = Look::default();
+        assert_eq!([18, 19, 23, 0, 6, 7].map(|h| l.night(h * 60)), [false, true, true, true, true, false]);
+        (l.dark_from, l.dark_to) = (1, 5);
+        assert_eq!([0, 1, 4, 5].map(|h| l.night(h * 60)), [false, true, true, false]);
+    }
     #[test]
     fn round_trip() {
         let mut c = Config::default();

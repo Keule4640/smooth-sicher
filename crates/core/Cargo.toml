@@ -8,6 +8,7 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+ed25519-compact = { version = "2.8", default-features = false, features = ["std"] }
 smooth-shapes.workspace = true
 serde.workspace = true
 serde_json.workspace = true

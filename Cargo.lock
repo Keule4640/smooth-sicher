@@ -3,6 +3,12 @@
 version = 4
 
 [[package]]
+name = "ed25519-compact"
+version = "2.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "635a2c55660028df17abb43c09bcf7b7e04cad40f7cd4c6faf2f5edc8b0b7843"
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -116,7 +122,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-compose"
-version = "0.5.0"
+version = "0.9.0"
 dependencies = [
  "smooth-motion",
  "smooth-shapes",
@@ -127,8 +133,9 @@ dependencies = [
 
 [[package]]
 name = "smooth-core"
-version = "0.5.0"
+version = "0.9.0"
 dependencies = [
+ "ed25519-compact",
  "serde",
  "serde_json",
  "smooth-shapes",
@@ -137,11 +144,11 @@ dependencies = [
 
 [[package]]
 name = "smooth-motion"
-version = "0.5.0"
+version = "0.9.0"
 
 [[package]]
 name = "smooth-platform"
-version = "0.5.0"
+version = "0.9.0"
 dependencies = [
  "smooth-core",
  "windows",
@@ -150,21 +157,47 @@ dependencies = [
 ]
 
 [[package]]
+name = "smooth-player"
+version = "1.3.0"
+dependencies = [
+ "serde",
+ "smooth-compose",
+ "smooth-core",
+ "smooth-platform",
+ "windows",
+ "windows-core",
+ "windows-numerics",
+ "winresource",
+]
+
+[[package]]
+name = "smooth-player-klang"
+version = "1.3.0"
+dependencies = [
+ "smooth-core",
+ "windows",
+ "windows-collections",
+ "windows-core",
+ "winresource",
+]
+
+[[package]]
 name = "smooth-shapes"
-version = "0.5.0"
+version = "0.9.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "smooth-shell"
-version = "0.5.0"
+version = "0.9.0"
 dependencies = [
  "serde_json",
  "smooth-compose",
  "smooth-core",
  "smooth-motion",
  "smooth-platform",
+ "smooth-player",
  "windows",
  "windows-core",
  "windows-numerics",

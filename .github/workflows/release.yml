@@ -1,32 +1,31 @@
+# Nothing is built here. A release is built and signed away from GitHub (tools/sign-release.py), and the finished files are
+# put on the branch `release-files`. This only turns them into a release when a tag is pushed.
 name: release
 on:
   push:
     tags: ["v*"]
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
   release:
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: bash
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
       GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
       TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v4
-      - name: The tag, the program and the changelog agree
+        with:
+          ref: release-files
+          persist-credentials: false
+      - name: The tag belongs to these files, and they are signed
         run: |
-          v="${TAG#v}"
-          grep -qx "version = \"$v\"" Cargo.toml
-          awk -v v="$v" '/^## /{on = ($2 == v)} on && !/^## /' CHANGELOG.md > notes.md
-          grep -q '[^[:space:]]' notes.md
-      - run: rustup update stable --no-self-update && rustup default stable
-      - run: cargo test --workspace --locked
-      - run: cargo build --release --locked -p smooth-shell
-      - name: It says what it should
-        run: test "$(target/release/smooth.exe --version | tr -d '\r')" = "Smooth ${TAG#v}"
-      # Running copies look for a file of this name, and compare it with the sum GitHub keeps.
-      - run: gh release create "$TAG" target/release/smooth.exe --verify-tag --title "Smooth ${TAG#v}" --notes-file notes.md
+          printf '%s\n' "$TAG" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+'
+          test "v$(tr -d '\r\n' < version.txt)" = "$TAG"
+          test -s smooth.exe
+          grep -Eq '^<!-- signature: [0-9a-f]{128} -->' notes.md
+      # Running copies look for a file of this name, and check the signature themselves.
+      - run: gh release create "$TAG" smooth.exe --title "Smooth ${TAG#v}" --notes-file notes.md --verify-tag

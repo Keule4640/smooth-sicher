@@ -205,6 +205,47 @@ impl Palette {
     }
 }
 
+/// Redraw a picture (premultiplied BGRA) in shades of one colour. What most of it is made of takes the colour itself;
+/// lighter parts go towards white and darker ones towards a deep shade, so that a logo stays recognisable.
+pub fn in_shades(bgra: &mut [u8], accent: Color) {
+    let luma = |p: &[u8]| {
+        let a = p[3] as f32;
+        ((0.114 * p[0] as f32 + 0.587 * p[1] as f32 + 0.299 * p[2] as f32) / a).clamp(0.0, 1.0)
+    };
+    // The middle lightness, weighted by how much each pixel covers.
+    let (mut count, mut total) = ([0u64; 256], 0u64);
+    for p in bgra.chunks_exact(4).filter(|p| p[3] > 0) {
+        count[(luma(p) * 255.0) as usize] += p[3] as u64;
+        total += p[3] as u64;
+    }
+    if total == 0 {
+        return;
+    }
+    let mut seen = 0;
+    let middle = count.iter().position(|n| {
+        seen += n;
+        seen * 2 >= total
+    });
+    let middle = middle.unwrap_or(128) as f32 / 255.0;
+    let (deep, pale) = (accent.mix(Color::BLACK, 0.78), accent.mix(Color::WHITE, 0.9));
+    let shade: Vec<Color> = (0..256)
+        .map(|i| {
+            let l = i as f32 / 255.0;
+            if l <= middle {
+                deep.mix(accent, (l / middle.max(1e-3)).powf(1.3))
+            } else {
+                accent.mix(pale, ((l - middle) / (1.0 - middle).max(1e-3)).powf(0.9))
+            }
+        })
+        .collect();
+    for p in bgra.chunks_exact_mut(4).filter(|p| p[3] > 0) {
+        let (c, a) = (shade[(luma(p) * 255.0) as usize], p[3] as f32);
+        for (v, x) in p.iter_mut().zip([c.b, c.g, c.r]) {
+            *v = (x * a).round() as u8;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,6 +273,24 @@ mod tests {
         assert!(!(20.0..=330.0).contains(&h), "{h}");
         assert_eq!(accent(&img(0x404040, 100)), None);
         assert_eq!(accent(&[]), None);
+    }
+    #[test]
+    fn a_logo_keeps_its_parts_in_one_colour() {
+        let blue = rgb(0x5f8cda);
+        // Mostly orange, some white, some black, one half transparent orange, one empty.
+        let mut px = [0x30, 0x80, 0xf0, 255].repeat(70);
+        px.extend([255, 255, 255, 255].repeat(20));
+        px.extend([0, 0, 0, 255].repeat(10));
+        px.extend([0x18, 0x40, 0x78, 128]);
+        px.extend([0, 0, 0, 0]);
+        in_shades(&mut px, blue);
+        assert_eq!(px[..4], [0xda, 0x8c, 0x5f, 255]);
+        let at = |i: usize| rgb((px[i * 4 + 2] as u32) << 16 | (px[i * 4 + 1] as u32) << 8 | px[i * 4] as u32);
+        assert!(at(75).luminance() > 0.8, "white stays light");
+        assert!(at(95).luminance() < 0.05, "black stays dark");
+        assert!(px[400..403].iter().all(|v| *v <= 128) && px[403] == 128, "still premultiplied");
+        assert_eq!(px[404..], [0, 0, 0, 0]);
+        in_shades(&mut [], blue);
     }
     #[test]
     fn text_is_readable_on_every_accent() {

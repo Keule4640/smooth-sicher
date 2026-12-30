@@ -7,6 +7,7 @@ use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
 use smooth_core::stash::StashKind;
+use std::rc::Rc;
 
 struct Item {
     glyph: char,
@@ -26,6 +27,14 @@ pub fn question(st: &State, id: &str) -> String {
         _ => st.app_name(id),
     };
     tr("Uninstall {}?").replace("{}", &name)
+}
+pub fn ask(s: Session) -> &'static str {
+    match s {
+        Session::Sleep => tr("Really sleep?"),
+        Session::SignOut => tr("Really sign out?"),
+        Session::Restart => tr("Really restart?"),
+        _ => tr("Really shut down?"),
+    }
 }
 fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
@@ -53,6 +62,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.push(None);
             v.push(if t.is_some_and(|t| t.pinned) { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone())) });
             v.push(if st.cfg.bar.icons.contains_key(id) { i(g::RESTART, tr("Original icon"), Act::ResetIcon(id.clone())) } else { i(g::PICTURE, tr("Change icon…"), Act::ChooseIcon(id.clone())) });
+            v.push(i(g::STAR, tr("Use as my own button"), Act::MakeButton(id.clone())));
             v.push(i(g::HIDE, tr("Hide from the bar"), Act::HideApp(id.clone())));
             if open {
                 v.push(None);
@@ -70,6 +80,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             v.push(None);
             v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
+            v.push(i(g::STAR, tr("Use as my own button"), Act::MakeButton(id.clone())));
             if !gone.is_empty() {
                 v.push(None);
                 v.extend(gone.into_iter().map(|(glyph, label, act)| bad(glyph, label, act)));
@@ -81,18 +92,60 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
+        Menu::Ask(s) => {
+            let first = Item { glyph: QUESTION, label: ask(*s).into(), act: Act::None, bad: false };
+            let (glyph, label) = match s {
+                Session::Lock => (g::LOCK, tr("Lock")),
+                Session::Sleep => (g::MOON, tr("Sleep")),
+                Session::SignOut => (g::SIGN_OUT, tr("Sign out")),
+                Session::Restart => (g::RESTART, tr("Restart")),
+                Session::ShutDown => (g::POWER, tr("Shut down")),
+            };
+            vec![Some(first), None, i(g::CLOSE, tr("Cancel"), Act::None), bad(glyph, label, Act::SessionNow(*s))]
+        }
         Menu::File(path) => {
             vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]
+        }
+        Menu::Island(island) => {
+            let island = *island;
+            let here = st.islands_on(monitor);
+            let mut v = vec![];
+            for (right, glyph, label) in [(false, g::LEFT, tr("Move to the left")), (true, g::RIGHT, tr("Move to the right"))] {
+                if let Some(o) = st.cfg.bar.shifted(island, right, |k| here.contains(&k) && !st.cfg.bar.empty(k)) {
+                    v.push(i(glyph, label, Act::Set(Rc::new(move |c| c.bar.order = o.clone()))));
+                }
+            }
+            if !island.fixed() {
+                v.push(i(
+                    g::HIDE,
+                    tr("Hide from the bar"),
+                    Act::Set(Rc::new(move |c| {
+                        if c.bar.order.contains(&island) {
+                            c.bar.switch(island)
+                        }
+                    })),
+                ));
+            }
+            if !v.is_empty() {
+                v.push(None);
+            }
+            v.extend(items(st, monitor, &Menu::Bar));
+            v
         }
         Menu::Bar => {
             let mut v = vec![];
             if st.update.newer().is_some() {
-                v = vec![i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None];
+                v = vec![i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update))];
+            }
+            v.extend(st.cfg.extras.profiles.iter().take(6).map(|p| i(g::STAR, &p.name, Act::Profile(p.name.clone()))));
+            if !v.is_empty() {
+                v.push(None);
             }
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
                 None,
+                i(g::SCREEN, tr("Show the desktop"), Act::Desktop),
                 i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
                 None,

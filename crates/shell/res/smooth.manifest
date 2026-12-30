@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity type="win32" name="Smooth.Shell" version="0.9.0.0" processorArchitecture="amd64"/>
+  <!-- The equalizer, which the player of Windows creates by its name. -->
+  <file name="smooth_player_klang.dll">
+    <activatableClass name="SmoothPlayer.Klang" threadingModel="both" xmlns="urn:schemas-microsoft-com:winrt.v1"/>
+  </file>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>

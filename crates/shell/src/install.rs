@@ -1,20 +1,16 @@
-//! Everything written outside the data folder: starting with Windows, the installed copy, and
-//! the connection to Claude Code. All of it belongs to the current user and can be undone.
+//! Everything written outside the data folder: starting with Windows and the installed
+//! copy. All of it belongs to the current user and can be undone.
 use crate::win::{call, Call};
 use smooth_core::i18n::tr;
-use smooth_core::store::write_atomic;
 use smooth_core::APP;
 use smooth_platform::{apps, taskbar, util};
-use std::io::{Read, Write};
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::Duration;
 use windows::core::{w, Error, HSTRING};
 use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
-use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 type Done = windows::core::Result<()>;
@@ -27,6 +23,9 @@ const REMOVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Smoot
 fn exe() -> PathBuf {
     std::env::current_exe().unwrap_or_default()
 }
+/// The equalizer of the player, or nothing when this was built without it.
+const KLANG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/klang.dll"));
+
 fn wrong(m: impl std::fmt::Display) -> Error {
     Error::new(E_FAIL, m.to_string())
 }
@@ -93,6 +92,8 @@ pub fn install() -> Done {
     for (k, v) in [("EstimatedSize", size), ("NoModify", 1), ("NoRepair", 1)] {
         util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, k, v)?;
     }
+    // Smooth Player is a copy of the same file. Without it the bar still works.
+    let player = smooth_player::install::put(&to, KLANG, false);
     if from != to {
         // From now on Windows starts the installed copy, not the downloaded one.
         if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
@@ -100,7 +101,7 @@ pub fn install() -> Done {
         }
         Command::new(&to).spawn().map_err(wrong)?;
     }
-    Ok(())
+    player.map_err(|e| wrong(format!("{} {}", tr("Smooth is installed, but Smooth Player is not:"), e.message())))
 }
 
 /// After an update: *Installed apps* in Windows should show the version that is there now.
@@ -112,6 +113,18 @@ pub fn refresh() {
     let size = to.metadata().map(|m| m.len() / 1024).unwrap_or(0) as u32;
     let _ = util::reg_set_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion", env!("CARGO_PKG_VERSION"));
     let _ = util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, "EstimatedSize", size);
+}
+/// The player belongs to the same version. Looked at with every start, so that an update that was cut short gets
+/// finished. Whoever has removed the player does not get it back.
+pub fn player() {
+    let to = home().join("smooth.exe");
+    if exe() == to {
+        util::thread("player", move || {
+            if smooth_player::install::behind(&to, KLANG) {
+                let _ = smooth_player::install::put(&to, KLANG, false);
+            }
+        });
+    }
 }
 
 /// Undo all of it. Settings and lists are deleted only when the user says so.
@@ -125,11 +138,13 @@ pub fn uninstall() -> Done {
     std::thread::sleep(Duration::from_millis(1500));
     taskbar::restore();
     let _ = claude_undo();
+    if smooth_player::install::is_there() && ask(tr("Remove Smooth Player too? Your videos and music stay, its history and favourites go."), MB_YESNO | MB_ICONQUESTION) == IDYES {
+        if let Err(e) = smooth_player::install::remove(false) {
+            failed(&e);
+        }
+    }
     set_autostart(false)?;
     let _ = std::fs::remove_file(shortcut());
-    if exe() == to {
-        crate::update::clean();
-    }
     util::reg_delete_tree(HKEY_CURRENT_USER, REMOVE);
     // A folder chosen by a variable may hold more than our files.
     let ours = std::env::var_os("SMOOTH_HOME").is_none() && util::data_dir().exists();
@@ -138,10 +153,12 @@ pub fn uninstall() -> Done {
     }
     ask(tr("Smooth has been removed."), MB_OK | MB_ICONINFORMATION);
     if exe() == to {
-        // A running program cannot delete itself, so a command does it a moment later:
-        // this one file, and its folder if nothing else is in it.
-        let line = format!("/C ping -n 4 127.0.0.1 >nul & del /q \"{}\" & rmdir \"{}\"", to.display(), home().display());
-        Command::new("cmd.exe").raw_arg(line).current_dir(std::env::temp_dir()).creation_flags(CREATE_NO_WINDOW.0).spawn().map_err(wrong)?;
+        crate::update::clean();
+        // A running program cannot delete itself, but it can be moved. No hidden command is needed
+        // for that: it goes to the folder for temporary files, which Windows can clear.
+        let away = std::env::temp_dir().join(format!("smooth-removed-{}.exe", std::process::id()));
+        std::fs::rename(&to, &away).map_err(wrong)?;
+        let _ = std::fs::remove_dir(home());
     } else {
         let _ = std::fs::remove_file(&to);
         let _ = std::fs::remove_dir(home());
@@ -158,19 +175,16 @@ pub fn failed(e: &Error) {
     }
 }
 
-// Claude Code tells its status line command how much of the limits is used. Being that command
-// is the documented way to know, and needs no access to the user's account.
+// Claude Code tells its status line command how much of the limits is used. Being that command is the
+// documented way to know, and needs no access to the user's account. This one starts no other program.
 
 const FLAG: &str = "--claude-statusline";
+type Json = serde_json::Map<String, serde_json::Value>;
 
 fn claude_settings() -> PathBuf {
     std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| folder("USERPROFILE", ".claude")).join("settings.json")
 }
-/// The status line the user had before, which keeps working.
-fn earlier_line() -> PathBuf {
-    util::data_dir().join("claude-line.txt")
-}
-fn read_settings() -> Result<serde_json::Map<String, serde_json::Value>, String> {
+fn read_settings() -> Result<Json, String> {
     let p = claude_settings();
     match std::fs::read_to_string(&p) {
         Ok(t) if t.trim().is_empty() => Ok(Default::default()),
@@ -183,15 +197,15 @@ fn read_settings() -> Result<serde_json::Map<String, serde_json::Value>, String>
         Err(e) => Err(e.to_string()),
     }
 }
-fn write_settings(m: serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
+fn write_settings(m: Json) -> Result<(), String> {
     let text = serde_json::to_string_pretty(&serde_json::Value::Object(m)).map_err(|e| e.to_string())?;
-    write_atomic(&claude_settings(), (text + "\n").as_bytes()).map_err(|e| e.to_string())
+    smooth_core::store::write_atomic(&claude_settings(), (text + "\n").as_bytes()).map_err(|e| e.to_string())
 }
-fn line_of(m: &serde_json::Map<String, serde_json::Value>) -> Option<&str> {
-    m.get("statusLine")?.get("command")?.as_str()
+fn is_ours(m: &Json) -> bool {
+    m.get("statusLine").and_then(|l| l.get("command")?.as_str()).is_some_and(|c| c.contains(FLAG))
 }
 pub fn claude_ready() -> bool {
-    read_settings().is_ok_and(|m| line_of(&m).is_some_and(|c| c.contains(FLAG)))
+    read_settings().is_ok_and(|m| is_ours(&m))
 }
 /// Called only when the user asks for it.
 pub fn claude_setup() -> Result<(), String> {
@@ -200,12 +214,8 @@ pub fn claude_setup() -> Result<(), String> {
     if !p.parent().is_some_and(|d| d.is_dir()) {
         return Err(tr("Claude Code was not found on this computer").into());
     }
-    match line_of(&m) {
-        Some(c) if c.contains(FLAG) => {}
-        Some(c) => write_atomic(&earlier_line(), c.as_bytes()).map_err(|e| e.to_string())?,
-        None => {
-            let _ = std::fs::remove_file(earlier_line());
-        }
+    if m.contains_key("statusLine") && !is_ours(&m) {
+        return Err(tr("Claude Code already has a status line of its own. It was left as it is.").into());
     }
     let copy = p.with_extension("json.before-smooth");
     if p.exists() && !copy.exists() {
@@ -214,65 +224,33 @@ pub fn claude_setup() -> Result<(), String> {
     // Runs in whatever shell Claude Code uses: forward slashes work in all of them.
     let path = util::short_path(&exe()).replace('\\', "/");
     let path = if path.contains(' ') { format!("\"{path}\"") } else { path };
-    let mut line = m.get("statusLine").and_then(|l| l.as_object()).cloned().unwrap_or_default();
-    line.insert("type".into(), "command".into());
-    line.insert("command".into(), format!("{path} {FLAG}").into());
-    m.insert("statusLine".into(), line.into());
+    m.insert("statusLine".into(), serde_json::json!({ "type": "command", "command": format!("{path} {FLAG}") }));
     write_settings(m)
 }
 fn claude_undo() -> Result<(), String> {
     let mut m = read_settings()?;
-    if !line_of(&m).is_some_and(|c| c.contains(FLAG)) {
-        return Ok(());
+    if is_ours(&m) {
+        m.shift_remove("statusLine");
+        write_settings(m)?;
     }
-    match std::fs::read_to_string(earlier_line()) {
-        Ok(c) => m["statusLine"]["command"] = c.into(),
-        Err(_) => {
-            m.shift_remove("statusLine");
-        }
-    }
-    write_settings(m)
+    Ok(())
 }
 
-/// Windows would look in its own folder first and find the `bash` of its Linux subsystem there.
-fn git_bash() -> Option<PathBuf> {
-    let windows = std::env::var("SystemRoot").unwrap_or("C:\\Windows".into()).to_lowercase();
-    let path = std::env::var_os("PATH")?;
-    let told = std::env::var_os("CLAUDE_CODE_GIT_BASH_PATH").map(PathBuf::from);
-    let found = std::env::split_paths(&path).filter(|d| {
-        let d = d.to_string_lossy().to_lowercase();
-        !d.starts_with(&windows) && !d.contains("windowsapps")
-    });
-    told.into_iter().chain(found.map(|d| d.join("bash.exe"))).find(|p| p.is_file())
-}
-
-/// The status line itself: remember the limits, then print what the user's own line prints.
+/// The status line itself: remember the limits, then print them.
 pub fn claude_line() {
+    use std::io::Read;
     let mut json = String::new();
-    let _ = std::io::stdin().read_to_string(&mut json);
+    let _ = std::io::stdin().take(1 << 20).read_to_string(&mut json);
     let plan = smooth_core::usage::claude(&json, util::now());
-    if plan.is_some() {
-        let _ = write_atomic(&crate::jobs::claude_file(), json.as_bytes());
-    }
-    if let Ok(line) = std::fs::read_to_string(earlier_line()) {
-        let bash = (std::env::var_os("MSYSTEM").is_some() || std::env::var_os("SHELL").is_some()).then(git_bash).flatten();
-        let args = if bash.is_some() { &["-c"][..] } else { &["-NoProfile", "-Command"][..] };
-        let mut c = Command::new(bash.unwrap_or("powershell.exe".into()));
-        c.args(args).arg(line).stdin(Stdio::piped()).creation_flags(CREATE_NO_WINDOW.0);
-        if let Ok(mut p) = c.spawn() {
-            if let Some(mut i) = p.stdin.take() {
-                let _ = i.write_all(json.as_bytes());
-            }
-            let _ = p.wait();
-            return;
-        }
-    }
     let v: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
-    let ai = smooth_core::config::Config::load(&crate::app::file("config.toml")).ai;
-    let left = if ai.count == smooth_core::config::Count::Left { " left" } else { "" };
+    if plan.is_some() {
+        // Only the limits. The rest, such as folders and the conversation, is none of our business.
+        let keep = serde_json::json!({ "rate_limits": v["rate_limits"] });
+        let _ = smooth_core::store::write_atomic(&crate::jobs::claude_file(), keep.to_string().as_bytes());
+    }
     let mut out = v.pointer("/model/display_name").and_then(|m| m.as_str()).unwrap_or("Claude").to_string();
     for w in plan.iter().flat_map(|p| &p.windows) {
-        out += &format!(" · {} {:.0}%{left}", if w.length < 86400 { "5h" } else { "7d" }, ai.shown(w.used / 100.0) * 100.0);
+        out += &format!(" · {} {:.0}%", if w.length < 86400 { "5h" } else { "7d" }, w.used);
     }
     println!("{out}");
 }

@@ -121,7 +121,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(app_hit(st, &a.id, s + known));
         }
     }
-    let commands: [(&'static str, char, Act); 13] = [
+    let commands: [(&'static str, char, Act); 16] = [
         ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),
         ("Lock", g::LOCK, Act::Session(Session::Lock)),
         ("Sleep", g::MOON, Act::Session(Session::Sleep)),
@@ -134,6 +134,9 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Clipboard", g::STASH, Act::Open(What::Clips)),
         ("Colour picker", g::PICKER, Act::ColorPicker),
         ("Task Manager", g::SPEED, Act::Url("taskmgr.exe".into())),
+        ("Mute the microphone", g::MIC, Act::Mic),
+        ("Do not remember anything for 10 minutes", g::PAUSE, Act::ClipPause),
+        ("Show the desktop", g::SCREEN, Act::Desktop),
         ("Weather", g::SUN, Act::Open(What::Weather)),
     ];
     for (name, glyph, act) in commands {
@@ -142,6 +145,16 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         }
         if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {
             v.push(hit(tr(name), smooth_core::APP, IconRef::Glyph(glyph), tr("Command"), act, s - 30));
+        }
+    }
+    for x in &st.cfg.extras.commands {
+        if let Some(s) = search::score(q, &x.word) {
+            v.push(hit(&x.word, &x.run.join(", "), IconRef::Glyph(g::BOLT), tr("Command"), Act::Command(x.word.clone()), s + 60));
+        }
+    }
+    for p in &st.cfg.extras.profiles {
+        if let Some(s) = search::score(q, &p.name).max(search::score(q, &format!("{} {}", tr("Profile"), p.name))) {
+            v.push(hit(&p.name, smooth_core::APP, IconRef::Glyph(g::STAR), tr("Profile"), Act::Profile(p.name.clone()), s - 10));
         }
     }
     for (name, url, glyph) in PAGES {
@@ -182,7 +195,7 @@ pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
 mod tests {
     use super::*;
     fn state() -> State {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, german: false, accent: None };
         let mut st = State::new(Default::default(), look);
         st.apps = ["Notepad", "Notion", "Steam", "Calculator"].iter().map(|n| smooth_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
         st

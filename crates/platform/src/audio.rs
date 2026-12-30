@@ -256,6 +256,60 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
     });
     tx
 }
+/// Whether the microphones are muted, and a message to change that. Nothing is recorded: only the
+/// switch is looked at. `None` when there is no microphone.
+pub fn mic(post: Post<Option<bool>>) -> Sender<()> {
+    let (tx, rx) = channel();
+    crate::util::thread("microphone", move || unsafe {
+        let Ok(e) = enumerator() else { return };
+        // The ones we have muted ourselves, by id. Others were muted by the user and stay so.
+        let mut ours: Vec<String> = vec![];
+        let mut last = None;
+        loop {
+            let all = mics(&e).unwrap_or_default();
+            let main = e.GetDefaultAudioEndpoint(eCapture, eCommunications).ok().and_then(|d| d.GetId().ok()).map(take);
+            let state = |all: &[(String, IAudioEndpointVolume)]| {
+                let v = all.iter().find(|m| Some(&m.0) == main.as_ref()).or(all.first())?;
+                Some(v.1.GetMute().is_ok_and(|m| m.as_bool()))
+            };
+            let now = state(&all);
+            if last != Some(now) {
+                last = Some(now);
+                post(now);
+            }
+            match rx.recv_timeout(Duration::from_secs(3)) {
+                Ok(()) => {
+                    // Programs may use another microphone than the usual one, so all of them.
+                    let on = state(&all) == Some(true);
+                    for (id, v) in &all {
+                        let muted = v.GetMute().is_ok_and(|m| m.as_bool());
+                        if on && (ours.is_empty() || ours.contains(id) || Some(id) == main.as_ref()) {
+                            let _ = v.SetMute(false, std::ptr::null());
+                        } else if !on && !muted && v.SetMute(true, std::ptr::null()).is_ok() {
+                            ours.push(id.clone());
+                        }
+                    }
+                    if on {
+                        ours.clear();
+                    }
+                    // Say how it is now, whether that worked or not.
+                    last = None;
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                // Muted ones stay muted: nobody should be heard because a program has ended.
+                Err(_) => return,
+            }
+        }
+    });
+    tx
+}
+fn mics(e: &IMMDeviceEnumerator) -> Result<Vec<(String, IAudioEndpointVolume)>> {
+    unsafe {
+        let c = e.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)?;
+        Ok((0..c.GetCount()?).filter_map(|i| c.Item(i).ok()).filter_map(|d| Some((take(d.GetId().ok()?), d.Activate(CLSCTX_ALL, None).ok()?))).collect())
+    }
+}
+
 pub const BANDS: usize = 5;
 static LISTENING: AtomicU32 = AtomicU32::new(0);
 
