@@ -549,7 +549,7 @@ pub fn library(link: &Link, videos: bool, folder: Option<String>) {
         let id = if videos { FOLDERID_Videos } else { FOLDERID_Music };
         let mut out = vec![];
         let mut dates = videos.then(Dates::new);
-        if let Some(p) = folder.or_else(|| unsafe { SHGetKnownFolderPath(&id, KF_FLAG_DEFAULT, None) }.ok().map(|p| util::take(p))) {
+        if let Some(p) = folder.or_else(|| unsafe { SHGetKnownFolderPath(&id, KF_FLAG_DEFAULT, None) }.ok().map(util::take)) {
             collect(Path::new(&p), 8, &mut out, &mut dates);
         }
         out.retain(|p| player::is_video(p) == videos);

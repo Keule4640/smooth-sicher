@@ -214,7 +214,7 @@ pub fn in_shades(bgra: &mut [u8], accent: Color) {
     };
     // The middle lightness, weighted by how much each pixel covers.
     let (mut count, mut total) = ([0u64; 256], 0u64);
-    for p in bgra.chunks_exact(4).filter(|p| p[3] > 0) {
+    for p in bgra.as_chunks::<4>().0.iter().filter(|p| p[3] > 0) {
         count[(luma(p) * 255.0) as usize] += p[3] as u64;
         total += p[3] as u64;
     }
@@ -238,7 +238,7 @@ pub fn in_shades(bgra: &mut [u8], accent: Color) {
             }
         })
         .collect();
-    for p in bgra.chunks_exact_mut(4).filter(|p| p[3] > 0) {
+    for p in bgra.as_chunks_mut::<4>().0.iter_mut().filter(|p| p[3] > 0) {
         let (c, a) = (shade[(luma(p) * 255.0) as usize], p[3] as f32);
         for (v, x) in p.iter_mut().zip([c.b, c.g, c.r]) {
             *v = (x * a).round() as u8;

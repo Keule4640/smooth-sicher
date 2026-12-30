@@ -378,7 +378,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 let c = &*(l.0 as *const COPYDATASTRUCT);
                 if c.dwData == PATHS && c.cbData < 1 << 20 {
                     let raw: &[u8] = if c.lpData.is_null() || c.cbData == 0 { &[] } else { std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize) };
-                    let b: Vec<u16> = raw.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+                    let b: Vec<u16> = raw.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
                     push(Ev::Open(String::from_utf16_lossy(&b).lines().map(String::from).collect()));
                     out = LRESULT(1);
                 }
@@ -2058,7 +2058,7 @@ impl App {
             Ev::Menu(x, y) => {
                 self.mouse = (x, y);
                 self.wake();
-                self.set_menu(Some(Menu::More).filter(|_| self.open_menu.is_none()));
+                self.set_menu(self.open_menu.is_none().then_some(Menu::More));
             }
             Ev::Wheel(d, x, y) => {
                 let over = self.spot_at(x as f32 / self.scale, y as f32 / self.scale).map(|s| s.0);
@@ -2880,7 +2880,7 @@ impl App {
                 self.kept.repeat = self.queue.repeat;
                 self.touch_up(&[Part::Deck]);
             }
-            Act::Menu(m) => self.set_menu(Some(m).filter(|_| self.open_menu != Some(m))),
+            Act::Menu(m) => self.set_menu((self.open_menu != Some(m)).then_some(m)),
             Act::Speed(v) => {
                 self.speed = v;
                 self.engine.speed(v as f64 / 100.0);

@@ -381,14 +381,6 @@ pub fn give_back() {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn sums() {
-        assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-    }
-}
-
 /// Called first thing: libraries come from the folder of Windows, never from the network or from
 /// whatever lies next to the program.
 pub fn harden() {
@@ -399,5 +391,13 @@ pub fn harden() {
     unsafe {
         let _ = SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
         let _ = SetProcessMitigationPolicy(ProcessImageLoadPolicy, &flags as *const u32 as *const _, size_of::<u32>());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn sums() {
+        assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     }
 }

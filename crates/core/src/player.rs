@@ -183,7 +183,7 @@ pub struct Cue {
 }
 /// Text files with subtitles are written in all kinds of ways.
 pub fn decode(b: &[u8]) -> String {
-    let wide = |b: &[u8], f: fn([u8; 2]) -> u16| String::from_utf16_lossy(&b.chunks_exact(2).map(|c| f([c[0], c[1]])).collect::<Vec<_>>());
+    let wide = |b: &[u8], f: fn([u8; 2]) -> u16| String::from_utf16_lossy(&b.as_chunks::<2>().0.iter().map(|c| f([c[0], c[1]])).collect::<Vec<_>>());
     match b {
         [0xff, 0xfe, rest @ ..] => wide(rest, u16::from_le_bytes),
         [0xfe, 0xff, rest @ ..] => wide(rest, u16::from_be_bytes),
@@ -195,7 +195,7 @@ pub fn decode(b: &[u8]) -> String {
 /// SubRip and WebVTT.
 pub fn subtitles(text: &str) -> Vec<Cue> {
     fn time(s: &str) -> Option<f64> {
-        let s = s.trim().split_whitespace().next()?.replace(',', ".");
+        let s = s.split_whitespace().next()?.replace(',', ".");
         let mut t = 0.0;
         for part in s.split(':') {
             t = t * 60.0 + part.parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0)?;
