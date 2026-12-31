@@ -7,7 +7,7 @@ use std::fmt;
 pub const REPO: &str = "Keule4640/smooth-sicher";
 /// Whoever holds the other half of this key makes the releases. A program without a signature by it is not touched, not
 /// even when it lies in the right place at GitHub.
-const KEY: &str = "78843bea0e8a6665736fc6edf40cb01ecf50d9ebb53a7023975ac6380ae4b476";
+const KEY: &str = "db503cfbb2d75a6e333b2b4aec97db5bff1a6d86eb6915efe10fb183dfc10e45";
 /// Where the signature is in the text of a release; a comment, so that nobody has to look at it.
 const SIGNED: &str = "<!-- signature: ";
 /// The file of a release that is the program.

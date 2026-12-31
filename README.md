@@ -43,7 +43,8 @@ ausprobieren, nimm `.\smooth.exe --try`: Deine normale Taskleiste bleibt dabei, 
 Virenscanner aus**. Meldet er die Datei als gefährlich, starte sie nicht. Ob deine Datei wirklich die von hier ist, zeigt
 `Get-FileHash .\smooth.exe`: Die lange Zahl muss dieselbe sein wie die neben `smooth.exe` auf der Seite des Release.
 
-**Du hast schon eine Version vor 0.9.0?** Die kann sich noch nicht selbst aktualisieren. Installiere 0.9.0 einmal wie oben, danach geht es per Klick.
+**Du hast schon 0.9.0 oder älter?** Installiere 0.10.0 einmal von Hand wie oben, danach geht es per Klick. 0.9.0 findet diese Version nicht selbst, weil sie
+mit einem neuen Schlüssel signiert ist. Deine Einstellungen bleiben.
 
 **Smooth Player** wird gleich mit installiert. Du startest ihn im Startmenü unter *Smooth Player* oder in Smooth unter *Einstellungen → Info*. Dort kannst
 du auch einstellen, dass Videos und Musik immer damit aufgehen.
@@ -213,7 +214,8 @@ Needs Windows 11 on x64.
 **Updates** come from inside. When there is a new version, the pill says so; a click shows what is new, and *Update now* brings
 it. Smooth is back within a second or two, with a running timer still running. If the new version does not start, the old one takes its place
 again. Nothing is installed without that click, nor without a valid signature by the key built into the program, and *Settings → About* has a
-switch to stop looking. Versions before 0.9.0 cannot update themselves; install 0.9.0 over them once.
+switch to stop looking. Versions up to 0.9.0 cannot update themselves to this one, as it is
+signed with a new key; install 0.10.0 over them once.
 
 ## What it costs
 

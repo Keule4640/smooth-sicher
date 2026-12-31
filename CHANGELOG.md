@@ -10,8 +10,7 @@ modified version is listed in the [README](README.md).
 
 ### Neu
 
-- Smooth Task Manager ist dabei. Er steckt in derselben Datei wie Smooth und kommt mit diesem Update von selbst auf deinen PC, genau wie Smooth
-  Player. Du findest ihn im Startmenü und unter Einstellungen → Info. Beim Öffnen fragt Windows nach Administratorrechten.
+- Smooth Task Manager ist dabei. Er steckt in derselben Datei wie Smooth und wird mit installiert, genau wie Smooth Player. Du findest ihn im Startmenü und unter Einstellungen → Info. Beim Öffnen fragt Windows nach Administratorrechten.
 - Er zeigt Prozesse, Leistung mit Grafikkarten, App-Verlauf, Autostart, Benutzer, Details und Dienste. Du kannst Prozesse beenden, Autostart-Programme
   ausschalten, Dienste starten und stoppen, neue Tasks ausführen, Prioritäten setzen und Programme in den Effizienzmodus schicken.
 - Auf Wunsch öffnet er sich überall statt des Task-Managers von Windows, auch mit Strg+Umschalt+Esc. Schalte das unter Einstellungen → Info ein. Dort
@@ -19,6 +18,8 @@ modified version is listed in the [README](README.md).
 
 ### Gut zu wissen
 
+- Du hast 0.9.0 oder älter? Installiere diese Version einmal von Hand: smooth.exe herunterladen und mit --install starten. Sie ist mit einem neuen
+  Schlüssel signiert, deshalb bietet 0.9.0 sie nicht selbst an. Danach gehen Updates wieder per Klick. Deine Einstellungen bleiben.
 - Die Texte im Task-Manager gibt es bisher nur auf Deutsch.
 - Entfernst du ihn unter Installierte Apps, öffnet sich wieder der Task-Manager von Windows.
 
