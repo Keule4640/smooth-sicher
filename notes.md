@@ -1,17 +1,16 @@
 ### Neu
 
-- Updates per Klick: Gibt es eine neue Version, sagt dir die Pille Bescheid. Ein Klick zeigt, was neu ist, und mit „Jetzt aktualisieren“ wird sie
-  geladen, geprüft und gestartet. Von allein wird nichts installiert.
-- Startet eine neue Version nicht, kommt die alte von selbst zurück.
-- Du willst nicht, dass Smooth nach neuen Versionen sucht? Schalte es unter Einstellungen → Info aus.
-- Smooth Player ist jetzt dabei. Er steckt in derselben Datei wie Smooth, du musst nichts extra herunterladen. Du findest ihn im Startmenü und unter
-  Einstellungen → Info.
-- App-Symbole erscheinen in deiner Akzentfarbe. Wenn du lieber die normalen Farben hast, schalte es unter Einstellungen → Aussehen aus.
+- Smooth Task Manager ist dabei. Er steckt in derselben Datei wie Smooth und wird mit installiert, genau wie Smooth Player. Du findest ihn im Startmenü und unter Einstellungen → Info. Beim Öffnen fragt Windows nach Administratorrechten.
+- Er zeigt Prozesse, Leistung mit Grafikkarten, App-Verlauf, Autostart, Benutzer, Details und Dienste. Du kannst Prozesse beenden, Autostart-Programme
+  ausschalten, Dienste starten und stoppen, neue Tasks ausführen, Prioritäten setzen und Programme in den Effizienzmodus schicken.
+- Auf Wunsch öffnet er sich überall statt des Task-Managers von Windows, auch mit Strg+Umschalt+Esc. Schalte das unter Einstellungen → Info ein. Dort
+  schaltest du es auch wieder aus.
 
-### Besser
+### Gut zu wissen
 
-- Smooth Player: Schmale leere Ränder im Vollbild verschwinden von selbst. Das Bild wird dafür ein kleines Stück größer.
-- Smooth Player: Hat ein Film eine ganz andere Form als dein Bildschirm, zum Beispiel ein Kinofilm, bleiben zuerst Ränder, damit nichts fehlt. Mit dem
-  Knopf „Bild füllt das Fenster“ oder der Taste Z füllst du sie, dann wird am Rand etwas abgeschnitten. Smooth Player merkt sich deine Wahl.
+- Du hast 0.9.0 oder älter? Installiere diese Version einmal von Hand: smooth.exe herunterladen und mit --install starten. Sie ist mit einem neuen
+  Schlüssel signiert, deshalb bietet 0.9.0 sie nicht selbst an. Danach gehen Updates wieder per Klick. Deine Einstellungen bleiben.
+- Die Texte im Task-Manager gibt es bisher nur auf Deutsch.
+- Entfernst du ihn unter Installierte Apps, öffnet sich wieder der Task-Manager von Windows.
 
-<!-- signature: 8c5c96060e7d5f2c0e03172cc15000d9bb38c10f31c1af162a577e93f7f27dd67041d3506cf9f6cbe5d7a5d3facbc3308e7010776a66f47484fb251f891a8505 -->
+<!-- signature: 5eb9ed4923c7bbcd03a92d03275283f2dda68db9cfe730bb7f6fa43b102b6db988bf0fa9086e30c84a4e0b1a9ee96fdd2962f46990da958828248c6287fbb302 -->
