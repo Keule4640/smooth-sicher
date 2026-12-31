@@ -2,6 +2,7 @@
 fn main() {
     println!("cargo:rerun-if-changed=res");
     println!("cargo:rerun-if-changed=../player/res");
+    println!("cargo:rerun-if-changed=../tasks/res");
     // The equalizer of the player is a library that has to be built before; it travels inside the program.
     println!("cargo:rerun-if-env-changed=SMOOTH_KLANG");
     let klang = std::env::var("SMOOTH_KLANG").ok().map(|p| {
@@ -12,6 +13,7 @@ fn main() {
     let mut r = winresource::WindowsResource::new();
     r.set_icon("res/smooth.ico")
         .set_icon_with_id("../player/res/player.ico", "2")
+        .set_icon_with_id("../tasks/res/tasks.ico", "3")
         .set_manifest_file("res/smooth.manifest")
         .set("ProductName", "Smooth")
         .set("FileDescription", "Smooth (modified build)")

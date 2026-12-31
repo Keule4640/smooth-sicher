@@ -42,8 +42,13 @@ const PATIENCE: Duration = Duration::from_secs(2);
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     // The player is the same program under another name. It needs decoders from elsewhere, so it comes before the rules of the bar.
-    if std::env::current_exe().is_ok_and(|e| e.file_stem().is_some_and(|n| n.to_string_lossy().to_lowercase().starts_with("smooth-player"))) {
+    let name = std::env::current_exe().ok().and_then(|e| Some(e.file_stem()?.to_string_lossy().to_lowercase())).unwrap_or_default();
+    if name.starts_with("smooth-player") {
         return smooth_player::main(args);
+    }
+    // So is the task manager, which asks for administrator rights by itself. The bar never has them.
+    if name.starts_with("smooth-tasks") {
+        return smooth_tasks::main(args);
     }
     util::harden();
     let arg = |i: usize| args.get(i).map_or("", |s| s.as_str());

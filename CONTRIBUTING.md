@@ -15,6 +15,9 @@ Smooth Player is in the same program, also as a copy named `smooth-player.exe`. 
 program carries inside. For that it has to be built first, and the variable `SMOOTH_KLANG` has to say where it is when `smooth-shell` is built.
 Without the variable everything works except the equalizer.
 
+Smooth Task Manager is in there too, as a copy named `smooth-tasks.exe`. It asks Windows for administrator rights when it starts; `--replace` lets it open instead of the one of Windows, `--restore` undoes that; `--limited` starts it
+without, and `--render <page> out.png` paints a page (`processes`, `menu`, `graph0`…, `startup`, `services`) without a window.
+
 Please use `--try` while working. If you do hide the taskbar and something goes wrong, `smooth --restore` brings it back.
 
 ## Before you send a change

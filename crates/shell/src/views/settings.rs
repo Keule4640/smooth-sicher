@@ -618,6 +618,12 @@ fn rows(l: &mut List, p: Page) {
                 l.button(smooth_player::NAME, tr("Plays videos and music; comes and is updated with Smooth"), tr("Open"), Act::Url(exe));
                 l.button(tr("Open videos and music with it"), tr("Windows asks you to choose"), tr("Choose"), Act::Url("ms-settings:defaultapps?registeredAppUser=Smooth%20Player".into()));
             }
+            if smooth_tasks::install::is_there() {
+                let exe = smooth_tasks::install::target().to_string_lossy().into_owned();
+                l.button(smooth_tasks::NAME, tr("Processes, performance, startup apps and services; opens as administrator"), tr("Open"), Act::Url(exe));
+                let on = smooth_tasks::instead::is();
+                l.switch(tr("Open instead of the Windows Task Manager"), tr("Also with Ctrl+Shift+Esc; Windows asks for permission"), on, Act::TaskManager(!on));
+            }
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
         }

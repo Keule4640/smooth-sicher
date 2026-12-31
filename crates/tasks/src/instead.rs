@@ -1,0 +1,88 @@
+//! Opening instead of the Task Manager of Windows, wherever that is called: Ctrl+Shift+Esc, the taskbar, a command.
+//! Windows has a note for it that names another program to start. It counts for the whole computer, so it needs an
+//! administrator. Windows may start that program with all rights, so it lies where only administrators can change it.
+use crate::{admin, install};
+use smooth_platform::util;
+use std::path::{Path, PathBuf};
+use windows::core::*;
+use windows::Win32::Foundation::{ERROR_CANCELLED, E_FAIL};
+use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_DELAY_UNTIL_REBOOT};
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE as ALL;
+use windows::Win32::UI::Shell::{FOLDERID_ProgramFiles, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
+
+const KEY: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\taskmgr.exe";
+const VALUE: &str = "Debugger";
+pub const ON: &str = "--replace";
+pub const OFF: &str = "--restore";
+
+fn wrong(m: impl std::fmt::Display) -> Error {
+    Error::new(E_FAIL, m.to_string())
+}
+/// Asked of Windows, not of a variable, which anybody could have changed.
+fn exe() -> Result<PathBuf> {
+    unsafe {
+        let p = SHGetKnownFolderPath(&FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, None)?;
+        let dir = p.to_string();
+        CoTaskMemFree(Some(p.0 as _));
+        Ok(PathBuf::from(dir.map_err(wrong)?).join(crate::NAME).join(install::EXE))
+    }
+}
+fn note(exe: &Path) -> String {
+    format!("\"{}\"", exe.display())
+}
+/// Is it this program that opens? Another one may have made the same note for itself.
+pub fn is() -> bool {
+    exe().is_ok_and(|e| util::reg_text(ALL, KEY, VALUE).is_some_and(|v| v.eq_ignore_ascii_case(&note(&e))))
+}
+fn same(a: &Path, b: &Path) -> bool {
+    std::fs::read(a).is_ok_and(|a| std::fs::read(b).is_ok_and(|b| a == b))
+}
+/// Puts this program where the note points to.
+fn copy(to: &Path) -> Result<()> {
+    let from = std::env::current_exe().map_err(wrong)?;
+    if from == to || same(&from, to) {
+        return Ok(());
+    }
+    std::fs::create_dir_all(to.parent().unwrap_or(to)).map_err(wrong)?;
+    install::replace(&from, to)
+}
+/// After an update the copy is an old one. The user has just let this one be an administrator.
+pub fn refresh() {
+    if admin::is() && install::installed() && is() {
+        let _ = exe().and_then(|e| copy(&e));
+    }
+}
+/// The same as `set`, asked for by Smooth: the installed task manager does it. False when the user said no to Windows.
+pub fn ask(on: bool) -> Result<bool> {
+    match admin::run_by(&install::target(), if on { ON } else { OFF }) {
+        Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => Ok(false),
+        r => r.map(|_| true),
+    }
+}
+/// Switches it on or off; Windows asks for permission when that is needed.
+pub fn set(on: bool) -> Result<()> {
+    if !admin::is() {
+        return admin::run(if on { ON } else { OFF });
+    }
+    let exe = exe()?;
+    if on {
+        // First the program, then the note: it must never point to nothing.
+        copy(&exe)?;
+        return util::reg_set_text(ALL, KEY, VALUE, &note(&exe));
+    }
+    if is() {
+        util::reg_delete(ALL, KEY, VALUE);
+        if is() {
+            return Err(wrong("Der Task-Manager von Windows lässt sich nicht zurückholen."));
+        }
+    }
+    if std::fs::remove_file(&exe).is_err() && exe.exists() {
+        // It still runs.
+        let _ = unsafe { MoveFileExW(&HSTRING::from(exe.as_os_str()), None, MOVEFILE_DELAY_UNTIL_REBOOT) };
+    }
+    if let Some(d) = exe.parent() {
+        let _ = std::fs::remove_dir(d);
+    }
+    Ok(())
+}

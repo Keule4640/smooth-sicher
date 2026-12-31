@@ -67,6 +67,8 @@ pub enum Msg {
     Fetched(f32),
     /// It is in place, or what went wrong.
     Updated(Result<(), String>),
+    /// Whether Smooth Task Manager opens instead of the one of Windows was changed, or what went wrong.
+    TaskManager(Result<(), String>),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
 }

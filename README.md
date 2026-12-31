@@ -14,6 +14,7 @@
 
 - Smooth gibt es auch auf Deutsch.
 - Smooth Player ist dabei: ein Player für Videos und Musik im gleichen Aussehen, in derselben Datei. Er wird mit Smooth installiert und aktualisiert.
+- Smooth Task Manager ist dabei: Prozesse, Leistung samt Grafikkarte, App-Verlauf, Autostart, Benutzer, Details und Dienste im gleichen Aussehen. Er startet als Administrator.
 - App-Symbole erscheinen in deiner Akzentfarbe. Das lässt sich unter *Einstellungen → Aussehen* ausschalten.
 - Neue Inseln: Grafikkarte, Mikrofon und ein eigener Knopf. Jeder Bildschirm kann andere Inseln zeigen.
 - Beim Spielen: Smooth kann weiterlaufen, still sein oder volle Leistung einschalten.
@@ -47,7 +48,10 @@ Virenscanner aus**. Meldet er die Datei als gefährlich, starte sie nicht. Ob de
 **Smooth Player** wird gleich mit installiert. Du startest ihn im Startmenü unter *Smooth Player* oder in Smooth unter *Einstellungen → Info*. Dort kannst
 du auch einstellen, dass Videos und Musik immer damit aufgehen.
 
-Zum Entfernen: *Installierte Apps* in Windows, oder `smooth.exe --uninstall`. Smooth fragt dabei, ob Smooth Player auch weg soll. Deine Videos und deine
+**Smooth Task Manager** kommt ebenfalls mit, auch wenn du von einer älteren Version aktualisierst. Unter *Einstellungen → Info* kannst du einschalten, dass
+er sich überall statt des Task-Managers von Windows öffnet.
+
+Zum Entfernen: *Installierte Apps* in Windows, oder `smooth.exe --uninstall`. Smooth fragt dabei, ob Smooth Player und Smooth Task Manager auch weg sollen. Deine Videos und deine
 Musik bleiben in jedem Fall.
 
 ## Updates
@@ -194,7 +198,8 @@ smooth.exe --install    copies it to your programs, with a shortcut
 ```
 
 `--install` also brings Smooth Player. Start it from the Start menu (*Smooth Player*) or in Smooth under *Settings → About*. Uninstalling Smooth asks
-whether the player should go too.
+whether the player should go too. Smooth Task Manager comes the same way, also with an update from an older version; a switch under *Settings → About* lets
+it open instead of the one of Windows. Its texts are in German only so far.
 
 The file has no certificate that Windows knows, so Windows may warn about it the first time. Never switch off your virus scanner for it. To build it yourself, get [Rust](https://rustup.rs) and the
 Visual Studio C++ build tools, and run `cargo build --release`; the program is then in `target\release`.
@@ -281,6 +286,7 @@ may be left out. For several accounts, give a list of these, or `{"accounts": [.
 | [`crates/platform`](crates/platform) | windows, sound, media, notifications, network, taskbar |
 | [`crates/shell`](crates/shell) | the program |
 | [`crates/player`](crates/player) | Smooth Player |
+| [`crates/tasks`](crates/tasks) | Smooth Task Manager |
 | [`crates/sound`](crates/sound) | its equalizer |
 
 [docs/DESIGN.md](docs/DESIGN.md) explains how it works and why. [CONTRIBUTING.md](CONTRIBUTING.md) says how to change it.

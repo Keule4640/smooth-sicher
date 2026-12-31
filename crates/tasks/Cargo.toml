@@ -1,0 +1,27 @@
+[package]
+name = "smooth-tasks"
+description = "A task manager in the look of Smooth"
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[lib]
+name = "smooth_tasks"
+path = "src/lib.rs"
+
+[[bin]]
+name = "smooth-tasks"
+path = "src/main.rs"
+# It would have the same name as the library.
+doc = false
+
+[dependencies]
+smooth-core.workspace = true
+smooth-compose.workspace = true
+smooth-platform.workspace = true
+windows = { workspace = true, features = ["Wdk_Graphics_Direct3D", "Win32_System_Diagnostics_Etw", "Win32_System_Environment", "Win32_System_Services"] }
+
+[build-dependencies]
+winresource = "0.1"

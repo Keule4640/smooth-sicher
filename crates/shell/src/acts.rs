@@ -1,6 +1,6 @@
 //! Doing what was asked for.
 use crate::app::{App, Tick};
-use crate::jobs;
+use crate::jobs::{self, Msg};
 use crate::overlay::{grows_from, panel_owner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
@@ -458,6 +458,11 @@ impl App {
                 }
                 self.st.autostart = crate::install::autostart();
                 self.dirty |= topic::VIEW;
+            }
+            Act::TaskManager(on) => {
+                let link = self.link.clone();
+                // Windows asks for permission first, which may take a while.
+                util::thread("task manager", move || link.send(Msg::TaskManager(smooth_tasks::instead::ask(on).map(drop).map_err(|e| e.message()))));
             }
             Act::LookForUpdate => self.look_for_update(),
             Act::Update => {

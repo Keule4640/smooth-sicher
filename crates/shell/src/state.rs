@@ -245,6 +245,8 @@ pub enum Act {
     Town(Town),
     Set(Change),
     Autostart(bool),
+    /// Open Smooth Task Manager instead of the one of Windows, or no longer.
+    TaskManager(bool),
     /// Ask for a new version now.
     LookForUpdate,
     Update,

@@ -2,6 +2,7 @@
 //! copy. All of it belongs to the current user and can be undone.
 use crate::win::{call, Call};
 use smooth_core::i18n::tr;
+use smooth_core::release::Version;
 use smooth_core::APP;
 use smooth_platform::{apps, taskbar, util};
 use std::path::{Path, PathBuf};
@@ -94,6 +95,8 @@ pub fn install() -> Done {
     }
     // Smooth Player is a copy of the same file. Without it the bar still works.
     let player = smooth_player::install::put(&to, KLANG, false);
+    // The task manager is another one.
+    let tasks = smooth_tasks::install::put(&to);
     if from != to {
         // From now on Windows starts the installed copy, not the downloaded one.
         if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
@@ -101,7 +104,8 @@ pub fn install() -> Done {
         }
         Command::new(&to).spawn().map_err(wrong)?;
     }
-    player.map_err(|e| wrong(format!("{} {}", tr("Smooth is installed, but Smooth Player is not:"), e.message())))
+    player.map_err(|e| wrong(format!("{} {}", tr("Smooth is installed, but Smooth Player is not:"), e.message())))?;
+    tasks.map_err(|e| wrong(format!("{} {}", tr("Smooth is installed, but the task manager is not:"), e.message())))
 }
 
 /// After an update: *Installed apps* in Windows should show the version that is there now.
@@ -114,14 +118,18 @@ pub fn refresh() {
     let _ = util::reg_set_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion", env!("CARGO_PKG_VERSION"));
     let _ = util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, "EstimatedSize", size);
 }
-/// The player belongs to the same version. Looked at with every start, so that an update that was cut short gets
-/// finished. Whoever has removed the player does not get it back.
-pub fn player() {
+/// The player and the task manager belong to the same version. Looked at with every start, so that an update that was cut
+/// short gets finished. Whoever has removed one of them does not get it back. `from` is the version before an update: the
+/// task manager came with 0.10.0, so whoever had an older one gets it now.
+pub fn companions(from: Option<Version>) {
     let to = home().join("smooth.exe");
     if exe() == to {
-        util::thread("player", move || {
+        util::thread("companions", move || {
             if smooth_player::install::behind(&to, KLANG) {
                 let _ = smooth_player::install::put(&to, KLANG, false);
+            }
+            if from.is_some_and(|v| v < Version(0, 10, 0)) || smooth_tasks::install::behind(&to) {
+                let _ = smooth_tasks::install::put(&to);
             }
         });
     }
@@ -140,6 +148,11 @@ pub fn uninstall() -> Done {
     let _ = claude_undo();
     if smooth_player::install::is_there() && ask(tr("Remove Smooth Player too? Your videos and music stay, its history and favourites go."), MB_YESNO | MB_ICONQUESTION) == IDYES {
         if let Err(e) = smooth_player::install::remove(false) {
+            failed(&e);
+        }
+    }
+    if smooth_tasks::install::is_there() && ask(tr("Remove Smooth Task Manager too?"), MB_YESNO | MB_ICONQUESTION) == IDYES {
+        if let Err(e) = smooth_tasks::install::remove(false) {
             failed(&e);
         }
     }

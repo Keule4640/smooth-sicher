@@ -6,6 +6,22 @@ those who use Smooth: what they will notice, in plain words.
 Up to 0.5.0 these are the notes of the original, [fursonek/smooth](https://github.com/fursonek/smooth). What came with 0.6.0 to 0.8.3 of this
 modified version is listed in the [README](README.md).
 
+## 0.10.0
+
+### Neu
+
+- Smooth Task Manager ist dabei. Er steckt in derselben Datei wie Smooth und kommt mit diesem Update von selbst auf deinen PC, genau wie Smooth
+  Player. Du findest ihn im Startmenü und unter Einstellungen → Info. Beim Öffnen fragt Windows nach Administratorrechten.
+- Er zeigt Prozesse, Leistung mit Grafikkarten, App-Verlauf, Autostart, Benutzer, Details und Dienste. Du kannst Prozesse beenden, Autostart-Programme
+  ausschalten, Dienste starten und stoppen, neue Tasks ausführen, Prioritäten setzen und Programme in den Effizienzmodus schicken.
+- Auf Wunsch öffnet er sich überall statt des Task-Managers von Windows, auch mit Strg+Umschalt+Esc. Schalte das unter Einstellungen → Info ein. Dort
+  schaltest du es auch wieder aus.
+
+### Gut zu wissen
+
+- Die Texte im Task-Manager gibt es bisher nur auf Deutsch.
+- Entfernst du ihn unter Installierte Apps, öffnet sich wieder der Task-Manager von Windows.
+
 ## 0.9.0
 
 ### Neu

@@ -224,7 +224,7 @@ pub fn icon(id: &str, px: i32) -> Option<Pixels> {
     if let Some(app) = id.strip_prefix(STEAM) {
         return steam_icon(app, px);
     }
-    if let Some(p) = player(id, px) {
+    if let Some(p) = contained(id, px) {
         return Some(image::trim(p));
     }
     unsafe {
@@ -239,16 +239,19 @@ pub fn icon(id: &str, px: i32) -> Option<Pixels> {
         p.map(image::trim)
     }
 }
-/// Smooth Player is the same program as Smooth under another name. Its own icon is the second one in there,
-/// but Windows always shows the first one of a program.
-fn player(id: &str, px: i32) -> Option<Pixels> {
-    if !id.to_lowercase().ends_with("\\smooth-player.exe") {
-        return None;
-    }
+/// Smooth Player and the task manager are the same program as Smooth under another name. Their own icons are the second
+/// and the third one in there, but Windows always shows the first one of a program.
+fn contained(id: &str, px: i32) -> Option<Pixels> {
+    let low = id.to_lowercase();
+    let index = match () {
+        _ if low.ends_with("\\smooth-player.exe") => 1,
+        _ if low.ends_with("\\smooth-tasks.exe") => 2,
+        _ => return None,
+    };
     unsafe {
         let mut h = HICON::default();
-        // An older player, on its own, has only one icon: then nothing is found here, and the usual way follows.
-        SHDefExtractIconW(&HSTRING::from(id), 1, 0, Some(&mut h), None, px as u32).ok().ok()?;
+        // One that is on its own has only one icon: then nothing is found here, and the usual way follows.
+        SHDefExtractIconW(&HSTRING::from(id), index, 0, Some(&mut h), None, px as u32).ok().ok()?;
         if h.is_invalid() {
             return None;
         }

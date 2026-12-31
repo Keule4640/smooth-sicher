@@ -1095,6 +1095,12 @@ impl App {
                 self.st.update.stage = Stage::Failed(e);
                 self.dirty |= topic::UPDATE;
             }
+            Msg::TaskManager(done) => {
+                if let Err(e) = done {
+                    self.say(tr("That did not work"), &e);
+                }
+                self.dirty |= topic::VIEW;
+            }
             Msg::Picked(p) => self.picked(p),
         }
     }
@@ -1990,7 +1996,7 @@ impl App {
             crate::install::refresh();
             let _ = store::save(&crate::update::memory_file(), &self.memory);
         }
-        crate::install::player();
+        crate::install::companions(Version::parse(&was.ran).filter(|_| news == Some(News::Updated)));
         if news == Some(News::Updated) {
             let from = Version::parse(&was.ran).unwrap_or_default();
             let _ = std::fs::copy(file("config.toml"), file("config.before-update.toml"));
