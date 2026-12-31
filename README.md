@@ -6,9 +6,9 @@
 > 2026-12-26. It is neither made nor supported by the author of the original, so please do not report its problems there. It adds German,
 > a media player, more islands and settings, app icons in the accent colour, and updates that are signed and installed only after a click. Licence: GPL-3.0.
 
-[![Trailer ansehen: Smooth und Smooth Player in 50 Sekunden](docs/images/trailer.jpg)](docs/trailer.mp4)
+<p align="center"><a href="https://github.com/Keule4640/smooth-sicher/raw/smooth-sicher/docs/trailer.mp4"><img src="docs/images/trailer.webp" width="100%" alt="Trailer: Smooth und Smooth Player in 50 Sekunden, ohne Ton"></a></p>
 
-*Trailer, 50 Sekunden mit Ton: Klick auf das Bild. Der Film ist eine nachgebaute Animation, keine Bildschirmaufnahme.*
+*Der Trailer läuft hier ohne Ton. [Mit Ton herunterladen](https://github.com/Keule4640/smooth-sicher/raw/smooth-sicher/docs/trailer.mp4) (MP4, 8 MB). Er ist eine nachgebaute Animation, keine Bildschirmaufnahme.*
 
 **Was ist hier anders als im Original?**
 
