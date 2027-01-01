@@ -96,9 +96,15 @@ impl App {
             self.save();
         }
     }
-    pub(super) fn save(&self) {
-        let _ = memory().parent().map(std::fs::create_dir_all);
-        let _ = store::save(&memory(), &self.kept);
+    pub(super) fn save(&mut self) {
+        let done = store::save(&memory(), &self.kept);
+        // Told once, until it works again. `flush` says it, after whatever else there is to say now.
+        let before = std::mem::replace(&mut self.unsaved, done.is_err());
+        if let Err(e) = done {
+            if !before {
+                self.unsaid = Some(format!("Verlauf und Einstellungen lassen sich nicht speichern: {e}"));
+            }
+        }
     }
     /// While a file is written the first click only says so.
     pub(super) fn close(&mut self) {

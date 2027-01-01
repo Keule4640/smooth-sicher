@@ -363,6 +363,9 @@ struct App {
     edit: Option<Editing>,
     work: Option<cut::Running>,
     note: Option<Note>,
+    /// What is remembered could not be written the last time, and what to say about it.
+    unsaved: bool,
+    unsaid: Option<String>,
     /// Quarter turns of the picture, in degrees.
     turn: u32,
     shift: f64,
@@ -598,6 +601,8 @@ impl App {
                 edit: None,
                 work: None,
                 note: None,
+                unsaved: false,
+                unsaid: None,
                 turn: 0,
                 shift: 0.0,
                 sleep: None,

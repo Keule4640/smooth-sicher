@@ -296,6 +296,9 @@ impl App {
 
     /// Paint what has changed.
     pub(super) fn flush(&mut self) {
+        if let Some(text) = self.unsaid.take() {
+            self.set_note(Some(Note { text, button: None, progress: None, until: Some(Instant::now() + Duration::from_secs(12)) }));
+        }
         let mut lost = false;
         for part in PARTS {
             if !std::mem::take(&mut self.dirty[part as usize]) {
