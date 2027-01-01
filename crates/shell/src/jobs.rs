@@ -12,7 +12,7 @@ use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use smooth_platform::util::{data_dir, hwnd, thread, to_local};
 use smooth_platform::Post;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -36,6 +36,8 @@ pub enum Msg {
     Windows(os::wins::Change),
     Stats(os::stats::Stats, Option<Vec<os::stats::Process>>),
     Copied(Copied),
+    /// A picture was copied but could not be saved, and why.
+    NotKept(String),
     /// The pointer moves with something dragged out of the stash.
     Dragged,
     /// It has been let go; `true` when somebody took it.
@@ -139,6 +141,8 @@ pub fn clips(link: &Link) -> Sender<()> {
     let link = link.clone();
     thread("clipboard", move || {
         let mut sequence = 0;
+        // A full disk is told about once, not with every picture.
+        let mut told = false;
         while rx.recv().is_ok() {
             // Of several in a row only the last is still there.
             while rx.try_recv().is_ok() {}
@@ -149,11 +153,23 @@ pub fn clips(link: &Link) -> Sender<()> {
             // Asked first: the program may be gone once its picture has been read.
             let from = os::clipboard::owner_program().unwrap_or_default();
             let plain = |kind| Some(Copied { kind, picture: None, small: None });
+            let mut keep = |p: &Pixels, png: Option<&[u8]>| match keep_picture(&data_dir().join("stash"), p, png, &from) {
+                Ok(c) => {
+                    told = false;
+                    Some(c)
+                }
+                Err(e) => {
+                    if !std::mem::replace(&mut told, true) {
+                        link.send(Msg::NotKept(e));
+                    }
+                    None
+                }
+            };
             let c = os::clipboard::read_changed(0, &mut sequence).and_then(|c| match c {
                 os::clipboard::Clip::Text(t) => plain(StashKind::Text(t)),
                 os::clipboard::Clip::Files(f) => plain(StashKind::Files(f)),
-                os::clipboard::Clip::Image(p) => keep_picture(&p, None, &from),
-                os::clipboard::Clip::Png(b) => keep_picture(&os::image::decode(&b, 0).ok()?, Some(&b), &from),
+                os::clipboard::Clip::Image(p) => keep(&p, None),
+                os::clipboard::Clip::Png(b) => keep(&os::image::decode(&b, 0).ok()?, Some(&b)),
             });
             if let Some(c) = c {
                 link.send(Msg::Copied(c));
@@ -166,9 +182,8 @@ pub fn clips(link: &Link) -> Sender<()> {
 pub const BIG: u32 = 720;
 /// Save a picture that was copied. It gets a name that says something wherever it is dragged to, in a
 /// folder of its own.
-fn keep_picture(p: &Pixels, png: Option<&[u8]>, from: &str) -> Option<Copied> {
+fn keep_picture(dir: &Path, p: &Pixels, png: Option<&[u8]>, from: &str) -> Result<Copied, String> {
     let shot = is_shot(from, os::keys::since_snip());
-    let dir = data_dir().join("stash");
     // The same picture gets the same name, so copying it twice keeps it once.
     let sum = p.bgra.as_chunks::<8>().0.iter().fold(p.w as u64 * 31 + p.h as u64, |h, c| (h.rotate_left(5) ^ u64::from_le_bytes(*c)).wrapping_mul(0x517c_c1b7_2722_0a95));
     let own = dir.join(format!("{sum:016x}"));
@@ -178,18 +193,18 @@ fn keep_picture(p: &Pixels, png: Option<&[u8]>, from: &str) -> Option<Copied> {
     let path = match Some(old).filter(|o| o.exists()).or_else(there) {
         Some(p) => p,
         None => {
-            std::fs::create_dir_all(&own).ok()?;
+            std::fs::create_dir_all(&own).map_err(|e| e.to_string())?;
             let what = if shot { tr("Screenshot") } else { tr("Picture") };
             let path = own.join(format!("{what} {}.png", date::stamp(os::util::local_now())));
             match png {
-                Some(b) => smooth_core::store::write_atomic(&path, b).ok()?,
-                None => os::image::save_png(&path, p).ok()?,
+                Some(b) => smooth_core::store::write_atomic(&path, b).map_err(|e| e.to_string())?,
+                None => os::image::save_png(&path, p).map_err(|e| e.message())?,
             }
             path
         }
     };
     let k = (BIG as f32 / p.w.max(p.h) as f32).min(1.0);
-    Some(Copied {
+    Ok(Copied {
         picture: Some(Picture { w: p.w, h: p.h, bytes: path.metadata().map_or(0, |m| m.len()), shot }),
         small: shot.then(|| p.shrink((p.w as f32 * k) as u32, (p.h as f32 * k) as u32)),
         kind: StashKind::Image(path.to_string_lossy().into_owned()),
@@ -488,4 +503,20 @@ pub fn choose_icon(link: &Link, id: String) {
             link.send(Msg::ChosenIcon(id, p));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_picture_that_cannot_be_saved_says_why() {
+        let p = Pixels { w: 2, h: 1, bgra: vec![255; 8] };
+        let dir = std::env::temp_dir().join(format!("smooth-stash-{}", std::process::id()));
+        // A file where the folder should be.
+        std::fs::write(&dir, "in the way").unwrap();
+        assert!(keep_picture(&dir, &p, Some(b"png"), "").is_err_and(|e| !e.is_empty()));
+        std::fs::remove_file(&dir).unwrap();
+        assert!(keep_picture(&dir, &p, Some(b"png"), "").is_ok());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

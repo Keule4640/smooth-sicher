@@ -263,6 +263,11 @@ impl App {
                 self.dirty |= topic::STATS;
             }
             Msg::Copied(c) => self.copied(c),
+            Msg::NotKept(e) => {
+                if self.st.cfg.feeds.clipboard {
+                    self.say(tr("The copied picture could not be saved"), &e);
+                }
+            }
             Msg::Dragged => self.drag_on(),
             Msg::Taken(yes) => self.taken(yes),
             Msg::Icon(k, p) => {

@@ -611,3 +611,4 @@ Remove Smooth Task Manager too? = Usunąć też Smooth Task Manager?
 Processes, performance, startup apps and services; opens as administrator = Procesy, wydajność, autostart i usługi; otwiera się jako administrator
 Open instead of the Windows Task Manager = Otwieraj zamiast Menedżera zadań Windows
 Also with Ctrl+Shift+Esc; Windows asks for permission = Także przez Ctrl+Shift+Esc; Windows prosi o zgodę
+The copied picture could not be saved = Nie udało się zapisać skopiowanego obrazu
