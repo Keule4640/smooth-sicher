@@ -416,9 +416,10 @@ impl Overlay {
                     *slot = Some(s);
                 }
                 (Some(_), None) => {
-                    let s = slot.take().unwrap();
-                    s.glass.pop_out(motion.popover().mul_f32(0.8))?;
-                    self.leaving.push((s, None));
+                    if let Some(s) = slot.take() {
+                        s.glass.pop_out(motion.popover().mul_f32(0.8))?;
+                        self.leaving.push((s, None));
+                    }
                 }
                 (None, None) => {}
             }
@@ -460,9 +461,10 @@ impl Overlay {
                 self.cargo = Some(s);
             }
             (Some(_), None) => {
-                let s = self.cargo.take().unwrap();
-                s.glass.pop_out(motion.popover())?;
-                self.leaving.push((s, None));
+                if let Some(s) = self.cargo.take() {
+                    s.glass.pop_out(motion.popover())?;
+                    self.leaving.push((s, None));
+                }
                 self.thumbs.clear();
             }
             (None, None) => {}
@@ -749,7 +751,7 @@ impl Overlay {
             // Over windows that stay on top as well.
             self.raise();
         }
-        let v = self.held.as_ref().unwrap();
+        let Some(v) = &self.held else { return Ok(()) };
         v.at((at.0 - self.m.x) as f32, (at.1 - self.m.y) as f32)?;
         v.lean(lean, motion.swing())
     }

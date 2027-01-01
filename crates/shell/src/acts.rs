@@ -513,7 +513,9 @@ impl App {
                 self.close(false);
                 self.poke(id, Poke::Hop(STEP));
                 // The one at the very back comes next, so clicking again goes through all of them.
-                wins::activate(*w.last().unwrap());
+                if let Some(w) = w.last() {
+                    wins::activate(*w);
+                }
             }
             None => {
                 self.close(false);

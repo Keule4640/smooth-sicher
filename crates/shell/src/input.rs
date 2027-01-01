@@ -349,7 +349,7 @@ impl App {
             return;
         }
         let Some((slot, place)) = hit else { return };
-        let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
+        let Some((place, spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p).map(|(s, r)| (p, s.clone(), r))) else {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
                 self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
@@ -358,7 +358,6 @@ impl App {
             }
             return;
         };
-        let place = place.unwrap();
         // A tray right-click hands focus over on release, after the click is confirmed.
         if button != Button::Right || !matches!(spot.alt, Act::TrayMenu(_)) {
             self.resume_tray_input(h);

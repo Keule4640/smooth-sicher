@@ -123,12 +123,14 @@ impl Body {
         }
         match self.out.ring {
             Some((r, q)) => {
-                if self.ring.is_none() {
+                let ring = if let Some(f) = &self.ring {
+                    f
+                } else {
                     let f = Frame::new(cx.gfx, (self.area.w * k, self.total * k), (2.0 * k).round(), cx.st.pal.accent)?;
                     kids.InsertAtTop(&f.visual)?;
-                    self.ring = Some(f);
-                }
-                self.ring.as_ref().unwrap().go(px(r, k), q * k, cx.motion.follow(), Duration::ZERO)?;
+                    self.ring.insert(f)
+                };
+                ring.go(px(r, k), q * k, cx.motion.follow(), Duration::ZERO)?;
             }
             None => {
                 if let Some(f) = self.ring.take() {
@@ -332,7 +334,9 @@ impl Page {
                     b.mark(k, None)?;
                     self.body = Some(b);
                 }
-                self.body.as_mut().unwrap().paint(cx, w, true)?;
+                if let Some(b) = &mut self.body {
+                    b.paint(cx, w, true)?;
+                }
             }
             None => {
                 if let Some(b) = self.body.take() {
@@ -357,12 +361,14 @@ impl Page {
         let area = (self.size.w, self.size.h);
         match self.out.ring {
             Some((r, q)) => {
-                if self.ring.is_none() {
+                let ring = if let Some(f) = &self.ring {
+                    f
+                } else {
                     let f = Frame::new(cx.gfx, area, (2.0 * k).round(), pal.accent)?;
                     kids.InsertAtTop(&f.visual)?;
-                    self.ring = Some(f);
-                }
-                self.ring.as_ref().unwrap().go(px(r, k), q * k, cx.motion.follow(), Duration::ZERO)?;
+                    self.ring.insert(f)
+                };
+                ring.go(px(r, k), q * k, cx.motion.follow(), Duration::ZERO)?;
             }
             None => {
                 if let Some(f) = self.ring.take() {
@@ -416,12 +422,14 @@ impl Page {
         }
         match self.out.caret {
             Some(r) => {
-                if self.caret.is_none() {
+                let caret = if let Some(c) = &self.caret {
+                    c
+                } else {
                     let c = Caret::new(cx.gfx, pal.accent)?;
                     kids.InsertAtTop(&c.visual)?;
-                    self.caret = Some(c);
-                }
-                self.caret.as_ref().unwrap().place(px(r, k))?;
+                    self.caret.insert(c)
+                };
+                caret.place(px(r, k))?;
             }
             None => {
                 if let Some(c) = self.caret.take() {
@@ -447,12 +455,13 @@ impl Page {
             let q = r.h / 2.0;
             match &s.draw {
                 Drawn::Dot(col) => {
-                    if live.dot.is_none() {
+                    let d = if let Some(f) = &live.dot {
+                        f
+                    } else {
                         let f = Frame::new(cx.gfx, (self.size.w * 4.0, self.size.h * 2.0), 0.0, *col)?;
                         kids.InsertAtBottom(&f.visual)?;
-                        live.dot = Some(f);
-                    }
-                    let d = live.dot.as_ref().unwrap();
+                        live.dot.insert(f)
+                    };
                     if live.sprite.draw != s.draw {
                         d.color(cx.gfx, *col)?;
                     }
@@ -460,13 +469,14 @@ impl Page {
                 }
                 _ => {
                     let changed = live.sprite.draw != s.draw || live.sprite.r.w != s.r.w;
-                    if live.pic.is_none() {
+                    let (holder, l) = if let Some(p) = &live.pic {
+                        p
+                    } else {
                         let (holder, l) = (cx.gfx.compositor.CreateContainerVisual()?, cx.gfx.layer()?);
                         holder.Children()?.InsertAtTop(&l.visual)?;
                         kids.InsertAtTop(&holder)?;
-                        live.pic = Some((holder, l));
-                    }
-                    let (holder, l) = live.pic.as_ref().unwrap();
+                        live.pic.insert((holder, l))
+                    };
                     if fresh || changed || l.stale() {
                         // Twice the pixels where the picture may grow.
                         let more = if s.magnify { 2.0 } else { 1.0 };
@@ -669,12 +679,13 @@ impl Page {
         let mut done = [false; 2];
         match glow {
             Some((Place::Chrome(_), r, q)) => {
-                if self.hover.is_none() {
+                let f = if let Some(f) = &self.hover {
+                    f
+                } else {
                     let f = Frame::new(cx.gfx, (self.size.w, self.size.h), 0.0, cx.st.pal.glow)?;
                     self.root.Children()?.InsertAbove(&f.visual, &self.chrome.visual)?;
-                    self.hover = Some(f);
-                }
-                let f = self.hover.as_ref().unwrap();
+                    self.hover.insert(f)
+                };
                 let r = px(r, k);
                 f.go(r, q * k, near(f, r), time)?;
                 done[0] = true;
@@ -710,21 +721,25 @@ impl Page {
         let make = |w: f32, h: f32| Frame::new(cx.gfx, (w, h), (2.0 * k).round(), cx.st.pal.text);
         match p {
             Place::Chrome(_) => {
-                if self.focus.is_none() {
+                let f = if let Some(f) = &self.focus {
+                    f
+                } else {
                     let f = make(self.size.w, self.size.h)?;
                     self.root.Children()?.InsertAtTop(&f.visual)?;
-                    self.focus = Some(f);
-                }
-                self.focus.as_ref().unwrap().go(px(r, k), q * k, None, Duration::ZERO)
+                    self.focus.insert(f)
+                };
+                f.go(px(r, k), q * k, None, Duration::ZERO)
             }
             Place::Body(_) => {
                 let Some(b) = &mut self.body else { return Ok(()) };
-                if b.focus.is_none() {
+                let f = if let Some(f) = &b.focus {
+                    f
+                } else {
                     let f = make(b.area.w * k, b.total * k)?;
                     b.scroller.Children()?.InsertAtTop(&f.visual)?;
-                    b.focus = Some(f);
-                }
-                b.focus.as_ref().unwrap().go(px(r, k), q * k, None, Duration::ZERO)?;
+                    b.focus.insert(f)
+                };
+                f.go(px(r, k), q * k, None, Duration::ZERO)?;
                 b.show(cx, w, r)
             }
         }

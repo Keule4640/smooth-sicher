@@ -240,6 +240,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             take: None,
             pic: None,
         });
+        // It was put there just now, so this cannot fail.
         self.out.spots.last_mut().unwrap()
     }
     pub fn icon_button(&mut self, r: Rect, glyph: char, label: &str, act: Act) -> &mut Spot {

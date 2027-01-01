@@ -146,17 +146,18 @@ impl Layer {
         let px = ((w * scale).ceil().max(1.0) as i32, (h * scale).ceil().max(1.0) as i32);
         unsafe {
             let mut slot = self.surface.borrow_mut();
-            if slot.is_none() {
+            let interop: ICompositionDrawingSurfaceInterop = if let Some(s) = slot.as_ref() {
+                s.cast()?
+            } else {
                 let s = self.gfx.surfaces.CreateDrawingSurface(Size { Width: px.0 as f32, Height: px.1 as f32 }, DirectXPixelFormat::B8G8R8A8UIntNormalized, DirectXAlphaMode::Premultiplied)?;
                 self.brush.SetSurface(&s)?;
                 self.brush.SetStretch(CompositionStretch::None)?;
                 self.brush.SetHorizontalAlignmentRatio(0.0)?;
                 self.brush.SetVerticalAlignmentRatio(0.0)?;
                 self.visual.SetBrush(&self.brush)?;
-                *slot = Some(s);
                 self.size.set(px);
-            }
-            let interop: ICompositionDrawingSurfaceInterop = slot.as_ref().unwrap().cast()?;
+                slot.insert(s).cast()?
+            };
             if self.size.get() != px {
                 interop.Resize(windows::Win32::Foundation::SIZE { cx: px.0, cy: px.1 })?;
                 self.size.set(px);
