@@ -96,6 +96,47 @@ pub fn reg_keys(root: HKEY, path: &str) -> Vec<String> {
     }
     out
 }
+/// Says whether anything under a key of the registry has changed, without reading it.
+pub struct RegWatch {
+    key: HKEY,
+    event: HANDLE,
+}
+impl RegWatch {
+    /// The first question is always answered with yes. `None` when there is no such key.
+    pub fn new(root: HKEY, path: &str) -> Option<RegWatch> {
+        unsafe {
+            let mut key = HKEY::default();
+            RegOpenKeyExW(root, &HSTRING::from(path), None, KEY_NOTIFY, &mut key).ok().ok()?;
+            let Ok(event) = CreateEventW(None, false, true, None) else {
+                let _ = RegCloseKey(key);
+                return None;
+            };
+            Some(RegWatch { key, event })
+        }
+    }
+    /// Since it was asked last. Whoever gets a yes reads afterwards, so that nothing is missed.
+    pub fn changed(&self) -> bool {
+        unsafe {
+            if WaitForSingleObject(self.event, 0) != WAIT_OBJECT_0 {
+                return false;
+            }
+            let what = REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET | REG_NOTIFY_THREAD_AGNOSTIC;
+            if RegNotifyChangeKeyValue(self.key, true, what, Some(self.event), true).is_err() {
+                // Windows will not say, so there is always something new.
+                let _ = SetEvent(self.event);
+            }
+            true
+        }
+    }
+}
+impl Drop for RegWatch {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = RegCloseKey(self.key);
+            let _ = CloseHandle(self.event);
+        }
+    }
+}
 pub fn reg_text(root: HKEY, path: &str, name: &str) -> Option<String> {
     let b = reg_bytes(root, path, name)?;
     Some(text(&b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>()))
@@ -396,6 +437,22 @@ pub fn harden() {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    #[test]
+    fn the_registry_tells_when_something_changes() {
+        let path = format!(r"Software\SmoothTest-{}", std::process::id());
+        assert!(RegWatch::new(HKEY_CURRENT_USER, &path).is_none(), "no such key yet");
+        let child = format!(r"{path}\one");
+        reg_set_text(HKEY_CURRENT_USER, &child, "a", "1").unwrap();
+        let w = RegWatch::new(HKEY_CURRENT_USER, &path).unwrap();
+        let first = (w.changed(), w.changed());
+        // A value in a key below counts as well, the first time and the next.
+        let again: Vec<_> = ["2", "3"].iter().map(|v| reg_set_text(HKEY_CURRENT_USER, &child, "a", v).map(|()| (w.changed(), w.changed()))).collect();
+        drop(w);
+        reg_delete_tree(HKEY_CURRENT_USER, &path);
+        assert_eq!(first, (true, false));
+        assert!(again.into_iter().all(|r| r.unwrap() == (true, false)));
+    }
     #[test]
     fn sums() {
         assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");

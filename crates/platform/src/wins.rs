@@ -1,10 +1,10 @@
 //! Open windows: which there are, whose they are, and what can be done with them.
-use crate::util::{file_stem, hwnd, id, process_path, reg_keys, reg_text, text};
+use crate::util::{file_stem, hwnd, id, process_path, reg_keys, reg_text, text, RegWatch};
 use crate::Post;
 use smooth_core::layout::land;
 use smooth_core::{rect, Rect};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -151,7 +151,7 @@ impl Lister {
                 Some(Win { hwnd: id(h), title: t, aumid: o.aumid, exe: o.exe, pid: o.pid, minimized: unsafe { IsIconic(h).as_bool() }, monitor })
             })
             .collect();
-        let live: std::collections::HashSet<isize> = out.iter().map(|w| w.hwnd).collect();
+        let live: HashSet<isize> = out.iter().map(|w| w.hwnd).collect();
         owners.retain(|h, _| live.contains(h));
         out
     }
@@ -406,18 +406,33 @@ pub fn game_running() -> bool {
 /// and those that fill the screen with an ordinary window. `exe` is a full path in small letters.
 pub fn listed_game(exe: &str) -> bool {
     const LIST: &str = r"System\GameConfigStore\Children";
-    /// A game started for the first time may join the list a moment later, so a no is asked about again.
+    /// A game started for the first time may join the list a moment later. Reading hundreds of keys takes
+    /// milliseconds, so not more often than this, and only if there is something new in them.
     const AGAIN: Duration = Duration::from_secs(5);
-    thread_local!(static LAST: RefCell<(String, bool, Option<Instant>)> = const { RefCell::new((String::new(), false, None)) });
+    #[derive(Default)]
+    struct Games {
+        watch: Option<RegWatch>,
+        known: HashSet<String>,
+        /// What was asked for last, and when.
+        last: String,
+        looked: Option<Instant>,
+    }
+    thread_local!(static GAMES: RefCell<Games> = RefCell::default());
     if exe.is_empty() {
         return false;
     }
-    LAST.with_borrow_mut(|last| {
-        if last.0 != exe || !last.1 && last.2.is_none_or(|t| t.elapsed() > AGAIN) {
-            let yes = reg_keys(HKEY_CURRENT_USER, LIST).iter().any(|k| reg_text(HKEY_CURRENT_USER, &format!("{LIST}\\{k}"), "MatchedExeFullPath").is_some_and(|p| p.to_lowercase() == exe));
-            *last = (exe.into(), yes, Some(Instant::now()));
+    GAMES.with_borrow_mut(|g| {
+        if !g.known.contains(exe) && (g.last != exe || g.looked.is_none_or(|t| t.elapsed() > AGAIN)) {
+            (g.last, g.looked) = (exe.into(), Some(Instant::now()));
+            if g.watch.is_none() {
+                g.watch = RegWatch::new(HKEY_CURRENT_USER, LIST);
+            }
+            if g.watch.as_ref().is_some_and(RegWatch::changed) {
+                let path = |k: &String| reg_text(HKEY_CURRENT_USER, &format!("{LIST}\\{k}"), "MatchedExeFullPath");
+                g.known = reg_keys(HKEY_CURRENT_USER, LIST).iter().filter_map(path).map(|p| p.to_lowercase()).collect();
+            }
         }
-        last.1
+        g.known.contains(exe)
     })
 }
 
