@@ -6,6 +6,26 @@ those who use Smooth: what they will notice, in plain words.
 Up to 0.5.0 these are the notes of the original, [fursonek/smooth](https://github.com/fursonek/smooth). What came with 0.6.0 to 0.8.3 of this
 modified version is listed in the [README](README.md).
 
+## 0.10.1
+
+### Besser
+
+- Füllt ein Video oder ein nicht erkanntes Spiel den ganzen Bildschirm, hält Smooth nicht mehr alle paar Sekunden kurz an, um die Spieleliste von
+  Windows zu lesen. Gelesen wird sie nur noch, wenn sich etwas geändert hat.
+- Smooth fragt nicht mehr ständig nach, ob das Mikrofon stumm ist. Windows sagt jetzt Bescheid.
+- An vielen Stellen, an denen unerwartete Daten von Windows Smooth hätten beenden können, läuft es nun weiter.
+- Scheitert ein Update, bleibt immer ein Programm übrig, das startet.
+
+### Neu
+
+Wenn etwas nicht klappt, sagt Smooth es dir jetzt:
+
+- wenn ein kopiertes Bild nicht gespeichert werden kann,
+- wenn Smooth Player oder der Task-Manager nicht aktualisiert werden konnten,
+- wenn die Windows-Taskleiste nicht abgesichert ist und nach einem Absturz versteckt bleiben könnte,
+- wenn Smooth Player Verlauf und Einstellungen nicht speichern kann,
+- wenn beim Entfernen von Smooth Einstellungen liegen geblieben sind.
+
 ## 0.10.0
 
 ### Neu
