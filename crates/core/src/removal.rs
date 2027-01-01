@@ -46,7 +46,7 @@ fn inside(file: &str, folder: &str) -> bool {
 fn shared(folder: &str) -> bool {
     let all = ["program files", "program files (x86)", "programs", "programdata", "common files", "windows", "users", "appdata", "local", "roaming", "games", "package cache"];
     let v: Vec<&str> = folder.split('\\').collect();
-    v.len() < 2 || v.len() == 3 && v[1] == "users" || all.contains(v.last().unwrap()) || v[1] == "windows"
+    v.len() < 2 || v.len() == 3 && v[1] == "users" || v.last().is_some_and(|l| all.contains(l)) || v[1] == "windows"
 }
 /// The name without what changes from version to version: `7-Zip 24.08 (x64)` → `7-zip`.
 fn plain(name: &str) -> String {

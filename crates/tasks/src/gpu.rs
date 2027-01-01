@@ -193,13 +193,11 @@ impl Gpu {
         let again = self.turn.is_multiple_of(AGAIN);
         for (&pid, p) in all.iter_mut() {
             p.usage.gpu = 0.0;
-            let known = self.users.get(&pid);
-            if known.is_some_and(|u| u.process.is_none()) && !again {
+            let known = self.users.get_mut(&pid);
+            if known.as_ref().is_some_and(|u| u.process.is_none()) && !again {
                 continue;
             }
-            if let Some(User { process: Some(h), .. }) = known {
-                let h = *h;
-                let u = self.users.get_mut(&pid).unwrap();
+            if let Some((h, u)) = known.and_then(|u| Some((u.process?, u))) {
                 let nodes = self.cards.iter().flat_map(|c| c.nodes.iter().enumerate().map(|(i, n)| (c.luid, i as u32, n.busy)));
                 let mut most = 0;
                 for ((luid, i, busy), was) in nodes.zip(&mut u.was) {

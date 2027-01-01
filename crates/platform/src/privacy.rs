@@ -34,7 +34,7 @@ fn children(path: &str) -> Vec<String> {
 fn using(what: &str) -> Vec<String> {
     let base = format!("{STORE}\\{what}");
     let active = |p: &str| {
-        let q = |n: &str| crate::util::reg_bytes(HKEY_CURRENT_USER, p, n).filter(|b| b.len() == 8).map(|b| u64::from_le_bytes(b.try_into().unwrap()));
+        let q = |n: &str| crate::util::reg_bytes(HKEY_CURRENT_USER, p, n).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes);
         q("LastUsedTimeStart").is_some_and(|v| v > 0) && q("LastUsedTimeStop") == Some(0)
     };
     let mut out: Vec<String> = children(&base).into_iter().filter(|c| c != "NonPackaged" && active(&format!("{base}\\{c}"))).collect();

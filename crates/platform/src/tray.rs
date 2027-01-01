@@ -81,7 +81,7 @@ struct Request {
     guid: u128,
 }
 fn parse(b: &[u8]) -> Option<Request> {
-    let u = |at: usize| b.get(at..at + 4).map(|x| u32::from_le_bytes(x.try_into().unwrap()));
+    let u = |at: usize| b.get(at..at + 4).and_then(|x| x.try_into().ok()).map(u32::from_le_bytes);
     let s = |at: usize, n: usize| b.get(at..at + n * 2).map(|x| text(&x.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>())).unwrap_or_default();
     if u(0)? != 0x3475_3423 {
         return None;
@@ -101,7 +101,7 @@ fn parse(b: &[u8]) -> Option<Request> {
         info: s(N + 288, 256),
         version: u(N + 800).unwrap_or(0),
         title: s(N + 804, 64),
-        guid: b.get(N + 936..N + 952).map_or(0, |x| u128::from_le_bytes(x.try_into().unwrap())),
+        guid: b.get(N + 936..N + 952).and_then(|x| x.try_into().ok()).map_or(0, u128::from_le_bytes),
     })
 }
 

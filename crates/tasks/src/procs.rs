@@ -167,8 +167,7 @@ impl Procs {
                             bytes,
                             seen: 0,
                         };
-                        self.all.insert(pid, p);
-                        self.all.get_mut(&pid).unwrap()
+                        self.all.entry(pid).insert_entry(p).into_mut()
                     }
                 };
                 (p.time, p.bytes, p.seen) = (time, bytes, self.turn);

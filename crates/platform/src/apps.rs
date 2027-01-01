@@ -346,8 +346,11 @@ pub fn taskbar_pins() -> Vec<Shortcut> {
     let mut out: Vec<Shortcut> = vec![];
     let mut at = 0;
     // Records of: one byte, a length, an item id list. 0xFF ends them.
-    while at + 5 <= blob.len() && blob[at] != 0xFF {
-        let n = u32::from_le_bytes(blob[at + 1..at + 5].try_into().unwrap()) as usize;
+    while let Some([kind, len @ ..]) = blob.get(at..).and_then(|b| b.first_chunk::<5>()) {
+        if *kind == 0xFF {
+            break;
+        }
+        let n = u32::from_le_bytes(*len) as usize;
         let Some(list) = blob.get(at + 5..at + 5 + n) else { break };
         if let Some(p) = pin(list) {
             if !out.iter().any(|o| o.id == p.id) {
