@@ -1,16 +1,19 @@
+### Besser
+
+- Füllt ein Video oder ein nicht erkanntes Spiel den ganzen Bildschirm, hält Smooth nicht mehr alle paar Sekunden kurz an, um die Spieleliste von
+  Windows zu lesen. Gelesen wird sie nur noch, wenn sich etwas geändert hat.
+- Smooth fragt nicht mehr ständig nach, ob das Mikrofon stumm ist. Windows sagt jetzt Bescheid.
+- An vielen Stellen, an denen unerwartete Daten von Windows Smooth hätten beenden können, läuft es nun weiter.
+- Scheitert ein Update, bleibt immer ein Programm übrig, das startet.
+
 ### Neu
 
-- Smooth Task Manager ist dabei. Er steckt in derselben Datei wie Smooth und wird mit installiert, genau wie Smooth Player. Du findest ihn im Startmenü und unter Einstellungen → Info. Beim Öffnen fragt Windows nach Administratorrechten.
-- Er zeigt Prozesse, Leistung mit Grafikkarten, App-Verlauf, Autostart, Benutzer, Details und Dienste. Du kannst Prozesse beenden, Autostart-Programme
-  ausschalten, Dienste starten und stoppen, neue Tasks ausführen, Prioritäten setzen und Programme in den Effizienzmodus schicken.
-- Auf Wunsch öffnet er sich überall statt des Task-Managers von Windows, auch mit Strg+Umschalt+Esc. Schalte das unter Einstellungen → Info ein. Dort
-  schaltest du es auch wieder aus.
+Wenn etwas nicht klappt, sagt Smooth es dir jetzt:
 
-### Gut zu wissen
+- wenn ein kopiertes Bild nicht gespeichert werden kann,
+- wenn Smooth Player oder der Task-Manager nicht aktualisiert werden konnten,
+- wenn die Windows-Taskleiste nicht abgesichert ist und nach einem Absturz versteckt bleiben könnte,
+- wenn Smooth Player Verlauf und Einstellungen nicht speichern kann,
+- wenn beim Entfernen von Smooth Einstellungen liegen geblieben sind.
 
-- Du hast 0.9.0 oder älter? Installiere diese Version einmal von Hand: smooth.exe herunterladen und mit --install starten. Sie ist mit einem neuen
-  Schlüssel signiert, deshalb bietet 0.9.0 sie nicht selbst an. Danach gehen Updates wieder per Klick. Deine Einstellungen bleiben.
-- Die Texte im Task-Manager gibt es bisher nur auf Deutsch.
-- Entfernst du ihn unter Installierte Apps, öffnet sich wieder der Task-Manager von Windows.
-
-<!-- signature: 5eb9ed4923c7bbcd03a92d03275283f2dda68db9cfe730bb7f6fa43b102b6db988bf0fa9086e30c84a4e0b1a9ee96fdd2962f46990da958828248c6287fbb302 -->
+<!-- signature: 133a7649c2846d5acf22a091a90d3ea5e3abb753c852f7abdf328ab396dffa7f9f7bab9498b3aed18a810d034d956281858d4854484a155507d2b2519bf82b00 -->
