@@ -420,6 +420,7 @@ impl App {
                 }
                 self.dirty |= topic::VIEW;
             }
+            Msg::Behind(what, why) => self.say(what, &why),
             Msg::Picked(p) => self.picked(p),
         }
     }

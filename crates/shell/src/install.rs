@@ -1,5 +1,6 @@
 //! Everything written outside the data folder: starting with Windows and the installed
 //! copy. All of it belongs to the current user and can be undone.
+use crate::jobs::{Link, Msg};
 use crate::win::{call, Call};
 use smooth_core::i18n::tr;
 use smooth_core::release::Version;
@@ -121,15 +122,20 @@ pub fn refresh() {
 /// The player and the task manager belong to the same version. Looked at with every start, so that an update that was cut
 /// short gets finished. Whoever has removed one of them does not get it back. `from` is the version before an update: the
 /// task manager came with 0.10.0, so whoever had an older one gets it now.
-pub fn companions(from: Option<Version>) {
+pub fn companions(link: &Link, from: Option<Version>) {
     let to = home().join("smooth.exe");
     if exe() == to {
+        let link = link.clone();
         util::thread("companions", move || {
             if smooth_player::install::behind(&to, KLANG) {
-                let _ = smooth_player::install::put(&to, KLANG, false);
+                if let Err(e) = smooth_player::install::put(&to, KLANG, false) {
+                    link.send(Msg::Behind(tr("Smooth Player could not be updated"), e.message()));
+                }
             }
             if from.is_some_and(|v| v < Version(0, 10, 0)) || smooth_tasks::install::behind(&to) {
-                let _ = smooth_tasks::install::put(&to);
+                if let Err(e) = smooth_tasks::install::put(&to) {
+                    link.send(Msg::Behind(tr("Smooth Task Manager could not be updated"), e.message()));
+                }
             }
         });
     }

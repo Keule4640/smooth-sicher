@@ -71,6 +71,8 @@ pub enum Msg {
     Updated(Result<(), String>),
     /// Whether Smooth Task Manager opens instead of the one of Windows was changed, or what went wrong.
     TaskManager(Result<(), String>),
+    /// A program that belongs to this one stayed at its old version: what to say, and why.
+    Behind(&'static str, String),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
 }

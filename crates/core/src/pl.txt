@@ -612,3 +612,5 @@ Processes, performance, startup apps and services; opens as administrator = Proc
 Open instead of the Windows Task Manager = Otwieraj zamiast Menedżera zadań Windows
 Also with Ctrl+Shift+Esc; Windows asks for permission = Także przez Ctrl+Shift+Esc; Windows prosi o zgodę
 The copied picture could not be saved = Nie udało się zapisać skopiowanego obrazu
+Smooth Player could not be updated = Nie udało się zaktualizować Smooth Player
+Smooth Task Manager could not be updated = Nie udało się zaktualizować Smooth Task Manager

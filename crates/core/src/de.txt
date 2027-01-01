@@ -633,3 +633,5 @@ Processes, performance, startup apps and services; opens as administrator = Proz
 Open instead of the Windows Task Manager = Statt des Windows-Task-Managers öffnen
 Also with Ctrl+Shift+Esc; Windows asks for permission = Auch mit Strg+Umschalt+Esc; Windows fragt nach Erlaubnis
 The copied picture could not be saved = Das kopierte Bild konnte nicht gespeichert werden
+Smooth Player could not be updated = Smooth Player konnte nicht aktualisiert werden
+Smooth Task Manager could not be updated = Smooth Task Manager konnte nicht aktualisiert werden
