@@ -1,9 +1,12 @@
 //! The window: what it shows, and what happens when somebody touches it.
+mod page;
+
 use crate::cut::{self, Job, Progress, What};
 use crate::engine::{self, Choose, Engine, Link, Msg, Track};
 use crate::klang;
 use crate::peek::{self, Peek};
 use crate::{install, NAME};
+use page::{middle, put, style, Page};
 use serde::{Deserialize, Serialize};
 use smooth_compose::glass::{fade, ui_color};
 use smooth_compose::{Align, Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Painter, Shape, TextStyle};
@@ -639,67 +642,6 @@ unsafe fn framed(w: HWND, on: bool) {
         let line = if on { DWMWA_COLOR_DEFAULT } else { DWMWA_COLOR_NONE };
         let _ = DwmSetWindowAttribute(w, DWMWA_BORDER_COLOR, &line as *const _ as _, 4);
         let _ = DwmExtendFrameIntoClientArea(w, &MARGINS { cxLeftWidth: 0, cxRightWidth: 0, cyTopHeight: 0, cyBottomHeight: on as i32 });
-    }
-}
-
-fn style(size: f32, weight: u16, color: Color, align: Align) -> TextStyle {
-    TextStyle { size, weight, align, color, wrap: false }
-}
-fn put(p: &Painter, s: &str, r: Rect, size: f32, weight: u16, color: Color) {
-    p.text(s, r, style(size, weight, color, Align::Left));
-}
-fn middle(p: &Painter, s: &str, r: Rect, size: f32, weight: u16, color: Color) {
-    p.text(s, r, style(size, weight, color, Align::Center));
-}
-
-/// What a page is painted with: the painter, the places to click, and what the mouse is on.
-struct Page<'p, 'a> {
-    p: &'p mut Painter<'a>,
-    spots: Vec<Spot>,
-    hover: Option<Act>,
-    pal: Palette,
-}
-impl Page<'_, '_> {
-    fn on(&self, a: Act) -> bool {
-        self.hover == Some(a)
-    }
-    fn spot(&mut self, r: Rect, act: Act) {
-        self.spots.push(Spot { r, act });
-    }
-    fn button(&mut self, r: Rect, glyph: char, size: f32, act: Act, active: bool) {
-        if self.on(act) {
-            self.p.fill(r, r.h / 2.0, self.pal.track);
-        }
-        self.p.icon(glyph, r, size, if active { self.pal.accent } else { self.pal.text });
-        self.spot(r, act);
-    }
-    fn word(&mut self, r: Rect, label: &str, act: Act, strong: bool) {
-        let c = self.pal;
-        let on = self.on(act);
-        self.p.fill(
-            r,
-            12.0,
-            if strong {
-                c.accent
-            } else if on {
-                c.raised
-            } else {
-                c.track
-            },
-        );
-        middle(self.p, label, r, 13.0, 600, if strong { c.on_accent } else { c.text });
-        self.spot(r, act);
-    }
-    fn slider(&mut self, r: Rect, v: f32, act: Act, big: bool) {
-        let on = self.on(act) || big;
-        let h = if on { 6.0 } else { 4.0 };
-        let v = v.clamp(0.0, 1.0);
-        self.p.fill(rect(r.x, r.cy() - h / 2.0, r.w, h), h / 2.0, self.pal.track);
-        self.p.fill(rect(r.x, r.cy() - h / 2.0, (r.w * v).max(h), h), h / 2.0, self.pal.accent);
-        if on {
-            self.p.circle(r.x + r.w * v, r.cy(), 7.0, Color::WHITE);
-        }
-        self.spot(r.inset(-6.0, 0.0), act);
     }
 }
 
