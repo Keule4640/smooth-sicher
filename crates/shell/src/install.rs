@@ -167,10 +167,15 @@ pub fn uninstall() -> Done {
     util::reg_delete_tree(HKEY_CURRENT_USER, REMOVE);
     // A folder chosen by a variable may hold more than our files.
     let ours = std::env::var_os("SMOOTH_HOME").is_none() && util::data_dir().exists();
+    let mut left = false;
     if ours && ask(tr("Delete your settings, notes and lists too?"), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES {
-        let _ = std::fs::remove_dir_all(util::data_dir());
+        left = std::fs::remove_dir_all(util::data_dir()).is_err() && util::data_dir().exists();
     }
-    ask(tr("Smooth has been removed."), MB_OK | MB_ICONINFORMATION);
+    if left {
+        ask(&format!("{}\n{}", tr("Smooth has been removed, but not all of your settings, notes and lists could be deleted. They are here:"), util::data_dir().display()), MB_OK | MB_ICONWARNING);
+    } else {
+        ask(tr("Smooth has been removed."), MB_OK | MB_ICONINFORMATION);
+    }
     if exe() == to {
         crate::update::clean();
         // A running program cannot delete itself, but it can be moved. No hidden command is needed

@@ -635,3 +635,4 @@ Also with Ctrl+Shift+Esc; Windows asks for permission = Auch mit Strg+Umschalt+E
 The copied picture could not be saved = Das kopierte Bild konnte nicht gespeichert werden
 Smooth Player could not be updated = Smooth Player konnte nicht aktualisiert werden
 Smooth Task Manager could not be updated = Smooth Task Manager konnte nicht aktualisiert werden
+Smooth has been removed, but not all of your settings, notes and lists could be deleted. They are here: = Smooth wurde entfernt, aber deine Einstellungen, Notizen und Listen konnten nicht alle gelöscht werden. Sie liegen hier:
