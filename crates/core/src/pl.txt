@@ -615,3 +615,5 @@ The copied picture could not be saved = Nie udało się zapisać skopiowanego ob
 Smooth Player could not be updated = Nie udało się zaktualizować Smooth Player
 Smooth Task Manager could not be updated = Nie udało się zaktualizować Smooth Task Manager
 Smooth has been removed, but not all of your settings, notes and lists could be deleted. They are here: = Smooth został usunięty, ale nie udało się usunąć wszystkich ustawień, notatek i list. Są tutaj:
+The Windows taskbar is not protected = Pasek zadań Windows nie jest zabezpieczony
+If Smooth crashes, it may stay hidden. Start Smooth again to protect it = Jeśli Smooth ulegnie awarii, pasek może pozostać ukryty. Uruchom Smooth ponownie, aby go zabezpieczyć

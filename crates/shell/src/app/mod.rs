@@ -150,6 +150,8 @@ pub struct Run {
     pub hands_off: bool,
     /// Only on these screens: the first is bit 0. None of them means whatever the settings say.
     pub screens: u32,
+    /// Nobody gives the Windows taskbar back if this program ends badly.
+    pub unguarded: bool,
 }
 
 pub struct App {
@@ -356,6 +358,9 @@ impl App {
             a.at(t, now);
         }
         a.arrived();
+        if run.unguarded && a.st.cfg.general.replace_taskbar {
+            a.say(tr("The Windows taskbar is not protected"), tr("If Smooth crashes, it may stay hidden. Start Smooth again to protect it"));
+        }
         util::keep_awake(a.st.cfg.general.awake);
         if !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);

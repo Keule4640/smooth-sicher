@@ -11,19 +11,19 @@ use windows::Win32::System::Threading::*;
 /// What a program that has panicked ends with.
 pub const PANIC: u32 = 101;
 
-fn spawn(how: &str, pid: u32) {
-    if let Ok(exe) = std::env::current_exe() {
-        // Its own process group, so closing a console does not take it along.
-        let _ = Command::new(exe).args([how, &pid.to_string()]).creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn();
-    }
+fn spawn(how: &str, pid: u32) -> std::io::Result<()> {
+    // Its own process group, so closing a console does not take it along.
+    Command::new(std::env::current_exe()?).args([how, &pid.to_string()]).creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn().map(drop)
 }
-pub fn start() {
-    spawn("--guard", std::process::id());
+/// Whether there is one now.
+pub fn start() -> bool {
+    spawn("--guard", std::process::id()).is_ok()
 }
 /// The guard is started by a process that ends at once. That way it belongs to nobody, and
 /// "End process tree" in Task Manager does not reach it.
 pub fn detach(pid: u32) {
-    spawn("--watch", pid);
+    // Nobody is there to be told.
+    let _ = spawn("--watch", pid);
 }
 
 /// The guard itself.
