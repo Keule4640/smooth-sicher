@@ -138,7 +138,7 @@ pub struct Services {
     pub stats: Sender<Option<bool>>,
     pub clips: Sender<()>,
     pub loader: Loader,
-    pub mic: Sender<()>,
+    pub mic: Sender<audio::Mic>,
 }
 
 /// How it was started.

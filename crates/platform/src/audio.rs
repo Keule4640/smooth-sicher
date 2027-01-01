@@ -66,16 +66,21 @@ unsafe trait IPolicyConfig: IUnknown {
 const POLICY: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
 
 #[implement(IAudioEndpointVolumeCallback, IMMNotificationClient)]
-struct Listener(Sender<Cmd>);
+struct Listener(Box<dyn Fn() + Send + Sync>);
+impl Listener {
+    fn new(f: impl Fn() + Send + Sync + 'static) -> Listener {
+        Listener(Box::new(f))
+    }
+}
 impl IAudioEndpointVolumeCallback_Impl for Listener_Impl {
     fn OnNotify(&self, _: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> Result<()> {
-        let _ = self.0.send(Cmd::Refresh);
+        (self.0)();
         Ok(())
     }
 }
 impl IMMNotificationClient_Impl for Listener_Impl {
     fn OnDeviceStateChanged(&self, _: &PCWSTR, _: DEVICE_STATE) -> Result<()> {
-        let _ = self.0.send(Cmd::Refresh);
+        (self.0)();
         Ok(())
     }
     fn OnDeviceAdded(&self, _: &PCWSTR) -> Result<()> {
@@ -85,7 +90,7 @@ impl IMMNotificationClient_Impl for Listener_Impl {
         Ok(())
     }
     fn OnDefaultDeviceChanged(&self, _: EDataFlow, _: ERole, _: &PCWSTR) -> Result<()> {
-        let _ = self.0.send(Cmd::Refresh);
+        (self.0)();
         Ok(())
     }
     fn OnPropertyValueChanged(&self, _: &PCWSTR, _: &PROPERTYKEY) -> Result<()> {
@@ -153,8 +158,9 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
     let own = tx.clone();
     crate::util::thread("sound", move || unsafe {
         let Ok(e) = enumerator() else { return };
-        let on_volume: IAudioEndpointVolumeCallback = Listener(own.clone()).into();
-        let on_device: IMMNotificationClient = Listener(own.clone()).into();
+        let tell = own.clone();
+        let on_volume: IAudioEndpointVolumeCallback = Listener::new(move || drop(tell.send(Cmd::Refresh))).into();
+        let on_device: IMMNotificationClient = Listener::new(move || drop(own.send(Cmd::Refresh))).into();
         let _ = e.RegisterEndpointNotificationCallback(&on_device);
         let mut open: Option<(IMMDevice, IAudioEndpointVolume, String)> = None;
         let mut last = Sound::default();
@@ -256,48 +262,89 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
     });
     tx
 }
+/// What the microphones are told, and what they say themselves.
+pub enum Mic {
+    /// Mute them all, or let them be heard again.
+    Toggle,
+    /// A switch or a volume has changed.
+    Changed,
+    /// One has come or gone, or another is the usual one.
+    Devices,
+}
 /// Whether the microphones are muted, and a message to change that. Nothing is recorded: only the
 /// switch is looked at. `None` when there is no microphone.
-pub fn mic(post: Post<Option<bool>>) -> Sender<()> {
+pub fn mic(post: Post<Option<bool>>) -> Sender<Mic> {
+    /// Windows says when something changes. Should the sound service have been started anew, it does not, so look again now and then.
+    const AGAIN: Duration = Duration::from_secs(60);
+    /// As often when Windows would not tell.
+    const DEAF: Duration = Duration::from_secs(3);
     let (tx, rx) = channel();
+    let own = tx.clone();
     crate::util::thread("microphone", move || unsafe {
         let Ok(e) = enumerator() else { return };
+        let tell = own.clone();
+        let on_switch: IAudioEndpointVolumeCallback = Listener::new(move || drop(tell.send(Mic::Changed))).into();
+        let on_device: IMMNotificationClient = Listener::new(move || drop(own.send(Mic::Devices))).into();
+        let told = e.RegisterEndpointNotificationCallback(&on_device).is_ok();
         // The ones we have muted ourselves, by id. Others were muted by the user and stay so.
         let mut ours: Vec<String> = vec![];
         let mut last = None;
+        let (mut all, mut main) = (vec![], None);
+        let (mut look, mut toggle, mut heard) = (true, false, told);
         loop {
-            let all = mics(&e).unwrap_or_default();
-            let main = e.GetDefaultAudioEndpoint(eCapture, eCommunications).ok().and_then(|d| d.GetId().ok()).map(take);
-            let state = |all: &[(String, IAudioEndpointVolume)]| {
+            if look {
+                // Listing them takes some milliseconds, asking one for its switch next to nothing.
+                for (_, v) in &all {
+                    let _ = IAudioEndpointVolume::UnregisterControlChangeNotify(v, &on_switch);
+                }
+                all = mics(&e).unwrap_or_default();
+                heard = all.iter().fold(told, |ok, (_, v)| v.RegisterControlChangeNotify(&on_switch).is_ok() && ok);
+                main = e.GetDefaultAudioEndpoint(eCapture, eCommunications).ok().and_then(|d| d.GetId().ok()).map(take);
+            }
+            let state = || {
                 let v = all.iter().find(|m| Some(&m.0) == main.as_ref()).or(all.first())?;
                 Some(v.1.GetMute().is_ok_and(|m| m.as_bool()))
             };
-            let now = state(&all);
+            if std::mem::take(&mut toggle) {
+                // Programs may use another microphone than the usual one, so all of them.
+                let on = state() == Some(true);
+                for (id, v) in &all {
+                    let muted = v.GetMute().is_ok_and(|m| m.as_bool());
+                    if on && (ours.is_empty() || ours.contains(id) || Some(id) == main.as_ref()) {
+                        let _ = v.SetMute(false, std::ptr::null());
+                    } else if !on && !muted && v.SetMute(true, std::ptr::null()).is_ok() {
+                        ours.push(id.clone());
+                    }
+                }
+                if on {
+                    ours.clear();
+                }
+                // Say how it is now, whether that worked or not.
+                last = None;
+            }
+            let now = state();
             if last != Some(now) {
                 last = Some(now);
                 post(now);
             }
-            match rx.recv_timeout(Duration::from_secs(3)) {
-                Ok(()) => {
-                    // Programs may use another microphone than the usual one, so all of them.
-                    let on = state(&all) == Some(true);
-                    for (id, v) in &all {
-                        let muted = v.GetMute().is_ok_and(|m| m.as_bool());
-                        if on && (ours.is_empty() || ours.contains(id) || Some(id) == main.as_ref()) {
-                            let _ = v.SetMute(false, std::ptr::null());
-                        } else if !on && !muted && v.SetMute(true, std::ptr::null()).is_ok() {
-                            ours.push(id.clone());
-                        }
-                    }
-                    if on {
-                        ours.clear();
-                    }
-                    // Say how it is now, whether that worked or not.
-                    last = None;
+            look = match rx.recv_timeout(if heard { AGAIN } else { DEAF }) {
+                Ok(Mic::Changed) => false,
+                Ok(Mic::Devices) | Err(RecvTimeoutError::Timeout) => true,
+                Ok(Mic::Toggle) => {
+                    toggle = true;
+                    true
                 }
-                Err(RecvTimeoutError::Timeout) => {}
                 // Muted ones stay muted: nobody should be heard because a program has ended.
                 Err(_) => return,
+            };
+            // They come in groups. Every press of the button counts, though.
+            while !toggle {
+                match rx.try_recv() {
+                    Ok(Mic::Changed) => {}
+                    Ok(Mic::Devices) => look = true,
+                    Ok(Mic::Toggle) => (look, toggle) = (true, true),
+                    Err(_) => break,
+                }
             }
         }
     });

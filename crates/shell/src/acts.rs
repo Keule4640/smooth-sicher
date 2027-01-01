@@ -255,7 +255,7 @@ impl App {
                 if let Some(m) = &mut self.st.mic {
                     *m ^= true;
                     self.dirty |= topic::SOUND;
-                    let _ = self.to.mic.send(());
+                    let _ = self.to.mic.send(audio::Mic::Toggle);
                 }
             }
             Act::ClipPause => {
