@@ -15,7 +15,7 @@ use smooth_platform::Post;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
@@ -100,7 +100,7 @@ impl Link {
     }
     pub fn post<T: 'static>(&self, wrap: fn(T) -> Msg) -> Post<T> {
         let me = Mutex::new(self.clone());
-        Arc::new(move |v| me.lock().unwrap().send(wrap(v)))
+        Arc::new(move |v| me.lock().unwrap_or_else(PoisonError::into_inner).send(wrap(v)))
     }
 }
 
@@ -113,7 +113,7 @@ impl Loader {
         for _ in 0..4 {
             let (rx, link) = (rx.clone(), link.clone());
             thread("pictures", move || loop {
-                let Ok(key) = rx.lock().unwrap().recv() else { return };
+                let Ok(key) = rx.lock().unwrap_or_else(PoisonError::into_inner).recv() else { return };
                 let p = crate::icons::load(&key);
                 link.send(Msg::Icon(key, p));
             });
@@ -429,7 +429,7 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
 /// A page, asked for at most every five minutes.
 fn fetched(url: &str) -> String {
     static KEPT: Mutex<Vec<(String, Instant, String)>> = Mutex::new(vec![]);
-    let mut kept = KEPT.lock().unwrap();
+    let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(k) = kept.iter().find(|k| k.0 == url && k.1.elapsed().as_secs() < 290) {
         return k.2.clone();
     }
