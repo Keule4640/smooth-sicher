@@ -97,15 +97,20 @@ fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), Str
     }
     make_room(&old, Duration::from_secs(30));
     // Windows lets a program that is running be renamed, but not overwritten.
-    let swapped = std::fs::rename(exe, &old).and_then(|_| std::fs::rename(&new, exe).inspect_err(|_| drop(std::fs::rename(&old, exe))));
+    let swapped = std::fs::rename(exe, &old).and_then(|_| std::fs::rename(&new, exe).inspect_err(|_| drop(back(&old, exe))));
     swapped.map_err(|e| format!("{} {e}", tr("Smooth cannot change its own file:")))?;
     let mut c = Command::new(&old);
     c.args(["--handover", &std::process::id().to_string(), &r.version.to_string()]).args(trial.then_some("--try"));
     c.creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn().map(drop).map_err(|e| {
         let _ = std::fs::rename(exe, &new);
-        let _ = std::fs::rename(&old, exe);
+        let _ = back(&old, exe);
         e.to_string()
     })
+}
+/// The program before gets its name again. Whoever holds its file may forbid that, but still let it be copied,
+/// and without this there would be no program left under that name.
+fn back(old: &Path, exe: &Path) -> std::io::Result<()> {
+    std::fs::rename(old, exe).or_else(|_| std::fs::copy(old, exe).map(drop))
 }
 /// Right after an update the program before it still watches over this one, and Windows keeps the file of whatever is running.
 fn make_room(old: &Path, time: Duration) {
@@ -166,7 +171,7 @@ pub fn hand_over(pid: u32, version: &str, args: &[String]) {
     }
     // Its guard may still be busy with the taskbar, so the file can be renamed but not deleted.
     let _ = std::fs::remove_file(new(&exe));
-    if std::fs::rename(&exe, new(&exe)).and_then(|_| std::fs::rename(&me, &exe)).is_ok() {
+    if std::fs::rename(&exe, new(&exe)).and_then(|_| back(&me, &exe)).is_ok() {
         let mut m: Memory = store::load(&memory_file());
         m.failed = version.into();
         let _ = store::save(&memory_file(), &m);
@@ -177,6 +182,21 @@ pub fn hand_over(pid: u32, version: &str, args: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_one_before_comes_back_even_while_somebody_reads_it() {
+        let dir = std::env::temp_dir().join(format!("smooth-back-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("smooth.exe");
+        std::fs::write(old(&exe), "the one before").unwrap();
+        use std::os::windows::fs::OpenOptionsExt;
+        // 1: others may read it, but neither write nor rename it.
+        let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(old(&exe)).unwrap();
+        assert!(std::fs::rename(old(&exe), &exe).is_err());
+        back(&old(&exe), &exe).unwrap();
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "the one before");
+        drop(held);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn names_of_the_files() {
         let exe = Path::new(r"C:\Some.folder\smooth.exe");
