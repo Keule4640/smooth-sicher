@@ -299,10 +299,12 @@ fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i6
             }
             "WEEKLY" if by.is_empty() => emit(d0.add(7 * k)),
             "WEEKLY" => {
-                let mon = d0.week_start(true).add(7 * k);
-                let mut days: Vec<usize> = by.iter().map(|b| b.1).collect();
+                let begins = get("WKST").and_then(|v| names.iter().position(|n| *n == v)).unwrap_or(0);
+                let into = |weekday: usize| (weekday + 7 - begins) as i64 % 7;
+                let first = d0.add(7 * k - into(d0.weekday()));
+                let mut days: Vec<i64> = by.iter().map(|b| into(b.1)).collect();
                 days.sort();
-                days.into_iter().all(|w| emit(mon.add(w as i64)))
+                days.into_iter().all(|w| emit(first.add(w)))
             }
             "MONTHLY" => {
                 let first = Date { d: 1, ..d0 }.add_months(k as i32);
@@ -479,5 +481,15 @@ mod tests {
     fn garbage_is_harmless() {
         assert!(events("BEGIN:VEVENT\nDTSTART:2026\nDTSTART:ąąąąąąąąąąąą\nRRULE:FREQ=WEEKLY;BYDAY=X\nRRULE:FREQ=WEEKLY;BYDAY=€\nEND:VEVENT", Date::new(2026, 1, 1), Date::new(2026, 2, 1), &|x| x)
             .is_empty());
+    }
+    #[test]
+    fn weeks_begin_where_the_rule_says() {
+        let at =
+            |rule: &str, start: &str, from: Date, n| list(&format!("BEGIN:VEVENT\nDTSTART:{start}\nRRULE:{rule}\nEND:VEVENT"), from, n).into_iter().map(|e| e.1[..10].to_string()).collect::<Vec<_>>();
+        let days = |week: &str| at(&format!("FREQ=WEEKLY;INTERVAL=2;COUNT=4;BYDAY=TU,SU{week}"), "19970805T090000", Date::new(1997, 8, 1), 60);
+        // Both examples are from RFC 5545, 3.8.5.3.
+        assert_eq!(days(";WKST=MO"), ["1997-08-05", "1997-08-10", "1997-08-19", "1997-08-24"]);
+        assert_eq!(days(";WKST=SU"), ["1997-08-05", "1997-08-17", "1997-08-19", "1997-08-31"]);
+        assert_eq!((days(""), days(";WKST=X")), (days(";WKST=MO"), days(";WKST=MO")));
     }
 }
