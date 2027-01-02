@@ -27,7 +27,20 @@ struct Raw<'a> {
 }
 
 fn unescape(s: &str) -> String {
-    s.replace("\\n", " ").replace("\\N", " ").replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\").trim().to_string()
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s.chars();
+    while let Some(c) = rest.next() {
+        match (c, rest.clone().next()) {
+            ('\\', Some('n' | 'N')) => out.push(' '),
+            ('\\', Some(e @ (',' | ';' | '\\'))) => out.push(e),
+            _ => {
+                out.push(c);
+                continue;
+            }
+        }
+        rest.next();
+    }
+    out.trim().to_string()
 }
 
 /// A line as name, parameters and value. A colon in quotes belongs to a parameter.
@@ -496,5 +509,11 @@ mod tests {
     fn a_part_that_never_ends_costs_one_event() {
         let r = list("BEGIN:VEVENT\nSUMMARY:one\nDTSTART:20261224T090000\nBEGIN:VALARM\nEND:VEVENT\nBEGIN:VEVENT\nSUMMARY:two\nDTSTART:20261224T100000\nEND:VEVENT", Date::new(2026, 12, 24), 1);
         assert_eq!(r.iter().map(|e| e.0.as_str()).collect::<Vec<_>>(), ["one", "two"]);
+    }
+    #[test]
+    fn escapes_are_read_in_order() {
+        assert_eq!(unescape(r"\\\\server\\neu"), r"\\server\neu");
+        assert_eq!(unescape(r" a\, b\; c\nd\Ne\\\, "), r"a, b; c d e\,");
+        assert_eq!((unescape(r"C:\x"), unescape("ą\\")), (r"C:\x".into(), "ą\\".into()), "what means nothing stays");
     }
 }
