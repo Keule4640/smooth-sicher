@@ -3,13 +3,12 @@
 //! seconds: it is done once, on a thread, when the page is opened, and only for administrators.
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Security::*;
 use windows::Win32::Storage::FileSystem::QueryDosDeviceW;
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-use windows::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
 /// So many days are counted.
@@ -270,9 +269,7 @@ fn clean(folder: &Path, in_use: impl Fn(u32) -> bool) {
 pub fn load(mhz: u32) -> Result<Vec<Past>> {
     use std::os::windows::process::CommandExt;
     const NO_WINDOW: u32 = 0x08000000;
-    let mut b = [0u16; 260];
-    unsafe { GetSystemWindowsDirectoryW(Some(&mut b)) };
-    let windows = PathBuf::from(smooth_platform::util::text(&b));
+    let windows = crate::launch::windows();
     let sru = windows.join(r"System32\sru");
     // Where only administrators can change it while it is read.
     let copy = windows.join(format!(r"Temp\smooth-tasks-{}.dat", std::process::id()));
