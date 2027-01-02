@@ -209,7 +209,7 @@ impl App {
                 if v.is_empty() {
                     return self.tell("Darin ist nichts, was sich abspielen lässt");
                 }
-                self.skip = (None, 0);
+                self.skip = Default::default();
                 self.remember();
                 self.queue.set(v, at, seed());
                 self.tab = 0;
@@ -227,6 +227,7 @@ impl App {
                 self.queue.add(v, seed());
                 self.list_rows();
                 if first && !self.queue.files.is_empty() {
+                    self.skip = Default::default();
                     self.begin();
                 }
             }
@@ -327,7 +328,6 @@ impl App {
             }
             Msg::Binned(..) => self.tell("Ging nicht in den Papierkorb, die Datei ist noch da"),
             Msg::Opened(_) => {
-                self.skip = (None, 0);
                 if std::mem::take(&mut self.bare) {
                     self.kept.sound.on = false;
                     klang::set(&self.kept.sound);
@@ -443,6 +443,7 @@ impl App {
             }
         }
         let playing = self.engine.playing();
+        self.skip.1.at((playing && !self.loading).then(|| self.engine.position()));
         // Smooth or a key may have stopped it, or the power may fail.
         if playing && self.film() && now >= self.kept_at + Duration::from_secs(60) {
             self.kept_at = now;

@@ -13,8 +13,7 @@ impl App {
         self.engine.stop();
         self.trouble = Some(why);
         // The rest of the list is not to suffer, but it ends when nothing in it can be played.
-        self.skip.1 += 1;
-        if self.skip.1 < self.queue.files.len() {
+        if self.skip.1.missed(self.queue.files.len()) {
             self.skip.0 = Some(Instant::now() + Duration::from_millis(2500));
         }
         self.restyle();
@@ -91,6 +90,7 @@ impl App {
     }
     /// It was seen to the end: next time from the beginning.
     pub(super) fn forget(&mut self) {
+        self.skip.1 = Misses::default();
         if let Some(f) = self.queue.now().map(String::from) {
             self.kept.shelf.played(&f, 0.0, self.engine.length(), util::now());
             self.save();
