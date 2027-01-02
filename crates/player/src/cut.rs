@@ -128,6 +128,10 @@ fn refused(r: TranscodeFailureReason) -> String {
 fn no_start(e: &Error, video: &str, starts: bool) -> Option<&'static str> {
     (starts && video.starts_with("VP9") && e.code().0 as u32 == 0xc00d_36c8).then_some("Bei VP9-Videos kann Windows den Anfang nicht wegschneiden. Lass ihn stehen und kürze nur das Ende.")
 }
+/// With AV1 it says nothing at all, and the file shows what comes before.
+fn wrong_start(video: &str, starts: bool) -> Option<&'static str> {
+    (starts && (video.starts_with("AV1") || video.starts_with("AV01"))).then_some("Bei AV1-Videos kann Windows den Anfang nicht richtig wegschneiden. Lass ihn stehen und kürze nur das Ende.")
+}
 
 // Names and files.
 
@@ -540,6 +544,9 @@ fn work(job: &Job, stop: &AtomicBool, tell: &dyn Fn(Progress)) -> Made<PathBuf> 
     let (starts, ends) = (from > 0.01, !open && (src.length <= 0.0 || to < src.length - 0.05));
     let mut cut = (starts.then_some(from), (!open && (starts || ends)).then_some(to));
     let trimmed = starts || ends;
+    if let Some(s) = wrong_start(&src.video, video && starts) {
+        return say(s);
+    }
     if starts && src.video.starts_with("VP9") {
         // With any other rate Windows makes a file whose beginning stands still, instead of saying
         // that it cannot do it.
@@ -723,5 +730,10 @@ mod tests {
         for (c, video, starts) in [(0xc00d_36c8, "VP90", false), (0xc00d_36c8, "H264", true), (0x8007_0005, "VP90", true)] {
             assert_eq!(no_start(&e(c), video, starts), None);
         }
+    }
+    #[test]
+    fn av1_never_shows_the_wrong_piece() {
+        assert!(wrong_start("AV01", true).is_some() && wrong_start("AV1", true).is_some());
+        assert_eq!((wrong_start("AV01", false), wrong_start("H264", true), wrong_start("VP90", true)), (None, None, None));
     }
 }
