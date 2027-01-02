@@ -12,12 +12,18 @@ impl App {
     pub(super) fn fail(&mut self, why: &'static str) {
         self.engine.stop();
         self.trouble = Some(why);
+        self.name();
         // The rest of the list is not to suffer, but it ends when nothing in it can be played.
-        self.skip.1 += 1;
-        if self.skip.1 < self.queue.files.len() {
+        if self.skip.1.missed(self.queue.files.len()) {
             self.skip.0 = Some(Instant::now() + Duration::from_millis(2500));
         }
         self.restyle();
+    }
+    /// What the taskbar says.
+    pub(super) fn name(&self) {
+        unsafe {
+            let _ = SetWindowTextW(hwnd(self.win), &HSTRING::from(format!("{} – {NAME}", self.title)));
+        }
     }
     /// The colours differ between a film and everything else.
     pub(super) fn restyle(&mut self) {
@@ -61,6 +67,13 @@ impl App {
             self.typing = None;
         }
         self.edits += 1;
+        // A place somebody is just dragging to belongs to the file before.
+        if matches!(self.drag, Some(Act::Seek | Act::Handle(_))) {
+            self.drag = None;
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+        }
         (self.turn, self.shift, self.chase, self.skip.0) = (0, 0.0, None, None);
         self.pictures.clear();
         self.surface.set((0.0, 0.0));
@@ -91,6 +104,7 @@ impl App {
     }
     /// It was seen to the end: next time from the beginning.
     pub(super) fn forget(&mut self) {
+        self.skip.1 = Misses::default();
         if let Some(f) = self.queue.now().map(String::from) {
             self.kept.shelf.played(&f, 0.0, self.engine.length(), util::now());
             self.save();
@@ -113,22 +127,66 @@ impl App {
             self.closing = Some(now + Duration::from_secs(8));
             return self.tell("Es wird noch gespeichert. Noch einmal schließen bricht ab");
         }
-        self.leave();
+        self.leave(false);
     }
-    pub(super) fn leave(&mut self) {
+    /// What is still under way is finished first, out of sight. `false`: meanwhile somebody has opened
+    /// the player again. In a `hurry`, when Windows is being shut down, there is less time for it.
+    fn finish(&mut self, mut hurry: bool) -> bool {
+        let start = Instant::now();
+        loop {
+            let m = if hurry {
+                self.rx.recv_timeout(Duration::from_millis(50)).ok()
+            } else {
+                // The window goes on answering: Windows may need it while it deletes a file.
+                unsafe {
+                    let mut m = MSG::default();
+                    while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                        let _ = TranslateMessage(&m);
+                        DispatchMessageW(&m);
+                    }
+                }
+                self.rx.try_recv().ok()
+            };
+            let none = m.is_none();
+            match m {
+                // Nothing is to begin any more.
+                None | Some(Msg::Files(..) | Msg::Add(_) | Msg::Next | Msg::Previous) => {}
+                Some(m) => self.message(m),
+            }
+            let bin = Duration::from_secs(if hurry { 2 } else { 5 });
+            if !(self.work.is_some() && start.elapsed() < Duration::from_secs(16) || self.binning > 0 && start.elapsed() < bin) {
+                return true;
+            }
+            // Windows has its answer already, and may end us with the next message.
+            hurry |= QUEUE.with_borrow(|q| q.iter().any(|e| matches!(e, Ev::Shutdown)));
+            if !hurry && QUEUE.with_borrow(|q| q.iter().any(|e| matches!(e, Ev::Open(_)))) {
+                return false;
+            }
+            if none && !hurry {
+                unsafe { MsgWaitForMultipleObjects(None, false, 100, QS_ALLINPUT) };
+            }
+        }
+    }
+    pub(super) fn leave(&mut self, hurry: bool) {
         self.remember();
-        // A file that is being written is not to be left behind in pieces.
-        if let Some(w) = self.work.take() {
-            w.cancel();
+        if self.work.is_some() || self.binning > 0 {
+            // A file that is being written is not to be left behind in pieces.
+            if let Some(w) = &self.work {
+                w.cancel();
+            }
             self.engine.stop();
             unsafe {
                 let _ = ShowWindow(hwnd(self.win), SW_HIDE);
             }
-            let end = Instant::now() + Duration::from_secs(16);
-            while let Ok(m) = self.rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
-                if matches!(m, Msg::Work(Progress::Cancelled | Progress::Done(_) | Progress::Failed(_))) {
-                    break;
+            if !self.finish(hurry) {
+                self.closing = None;
+                // What was there before waits; the files that were sent come next.
+                self.begin();
+                self.hush = true;
+                unsafe {
+                    let _ = ShowWindow(hwnd(self.win), SW_SHOW);
                 }
+                return;
             }
         }
         unsafe {
@@ -140,13 +198,18 @@ impl App {
             }
             let r = p.rcNormalPosition;
             if r.right > r.left {
-                self.kept.window = Some([r.left, r.top, r.right - r.left, r.bottom - r.top]);
+                let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+                let _ = GetMonitorInfoW(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), &mut m);
+                let (screen, work) = ((m.rcMonitor.left, m.rcMonitor.top), (m.rcWork.left, m.rcWork.top));
+                self.kept.window = Some(extra::on_screen([r.left, r.top, r.right - r.left, r.bottom - r.top], screen, work));
             }
             self.save();
             self.engine.stop();
             SetThreadExecutionState(ES_CONTINUOUS);
             let _ = DestroyWindow(w);
         }
+        // What has come in meanwhile was for a window that is gone.
+        QUEUE.with_borrow_mut(|q| q.clear());
     }
     pub(super) fn set_sound(&mut self, s: Sound) {
         self.touch_up(&[Part::Sound, Part::Deck]);

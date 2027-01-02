@@ -225,6 +225,8 @@ impl App {
             let _ = GetClientRect(hwnd(self.win), &mut r);
             let (w, h) = ((r.right - r.left).max(1) as f32, (r.bottom - r.top).max(1) as f32);
             (self.w, self.h) = (w / self.scale, h / self.scale);
+            // A taller list has less to scroll.
+            self.scroll = self.scroll.min(self.most_scroll());
             let _ = self.place(w, h);
         }
         self.dirty = [true; 10];

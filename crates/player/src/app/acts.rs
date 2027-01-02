@@ -132,6 +132,8 @@ impl App {
                     let at = files.iter().position(|f| Some(f) == one.as_ref()).unwrap_or(0);
                     self.queue.set(files, at, seed());
                 }
+                // Somebody has chosen: the ones before do not count any more.
+                self.skip = Default::default();
                 self.begin();
             }
             Act::Drop(n) => {

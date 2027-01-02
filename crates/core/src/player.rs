@@ -174,6 +174,34 @@ impl Queue {
     }
 }
 
+/// How many files in a row could not be played. Only one that was really heard or seen ends the row:
+/// some open without complaint and fail right after that.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Misses {
+    row: usize,
+    /// Where the file was the last time, and how much of it has been played.
+    at: Option<f64>,
+    ran: f64,
+}
+impl Misses {
+    /// Another one. `true` when in a list of `files` there is one left to try.
+    pub fn missed(&mut self, files: usize) -> bool {
+        *self = Misses { row: self.row + 1, ..Default::default() };
+        self.row < files
+    }
+    /// Where the file is, asked again and again; `None` while nothing plays.
+    pub fn at(&mut self, at: Option<f64>) {
+        // More than a second at once is a jump.
+        if let (Some(a), Some(b)) = (self.at, at) {
+            self.ran += Some(b - a).filter(|d| (0.0..1.0).contains(d)).unwrap_or(0.0);
+        }
+        self.at = at;
+        if self.ran >= 1.0 {
+            *self = Misses { at, ..Default::default() };
+        }
+    }
+}
+
 /// A line of a subtitle file: from, to, in seconds.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cue {
@@ -284,6 +312,29 @@ mod tests {
         q.repeat = Repeat::One;
         assert!(q.ended() && q.now() == Some("c") && !q.go(1));
         assert!(!Queue::default().ended() && !Queue::default().go(-1));
+    }
+    /// How many files are tried until it stops, at most 50. Each one says these places, then it fails.
+    fn tries(mut m: Misses, files: usize, places: &[f64]) -> usize {
+        let mut q = Queue { repeat: Repeat::All, ..Default::default() };
+        q.set((0..files).map(|i| i.to_string()).collect(), 0, 1);
+        for n in 1..50 {
+            places.iter().for_each(|p| m.at(Some(*p)));
+            if !m.missed(files) || !q.go(1) {
+                return n;
+            }
+            m.at(None);
+        }
+        50
+    }
+    #[test]
+    fn gives_up_when_nothing_plays() {
+        let new = Misses::default();
+        assert_eq!((tries(new, 3, &[]), tries(new, 3, &[0.0, 0.0, 0.0])), (3, 3));
+        // Going on in the middle of a film is not playing it.
+        assert_eq!(tries(new, 3, &[0.0, 1800.0, 1800.0, 1800.1]), 3);
+        // These do play for a while.
+        let played: Vec<f64> = (0..20).map(|i| i as f64 * 0.1).collect();
+        assert_eq!(tries(new, 3, &played), 50);
     }
     #[test]
     fn mixed_but_each_once() {

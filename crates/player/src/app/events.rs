@@ -199,17 +199,20 @@ impl App {
                 }
             }
             Ev::Close => self.close(),
-            Ev::Shutdown => self.leave(),
+            Ev::Shutdown => self.leave(true),
         }
     }
 
-    fn message(&mut self, m: Msg) {
+    pub(super) fn message(&mut self, m: Msg) {
+        if matches!(m, Msg::Binned(..)) {
+            self.binning = self.binning.saturating_sub(1);
+        }
         match m {
             Msg::Files(v, at) => {
                 if v.is_empty() {
                     return self.tell("Darin ist nichts, was sich abspielen lässt");
                 }
-                self.skip = (None, 0);
+                self.skip = Default::default();
                 self.remember();
                 self.queue.set(v, at, seed());
                 self.tab = 0;
@@ -227,10 +230,13 @@ impl App {
                 self.queue.add(v, seed());
                 self.list_rows();
                 if first && !self.queue.files.is_empty() {
+                    self.skip = Default::default();
                     self.begin();
                 }
             }
-            Msg::Library(videos, v) => {
+            // Another folder was chosen while this one was still being looked through.
+            Msg::Library(videos, folder, _) if folder != *(if videos { &self.kept.videos } else { &self.kept.music }) => {}
+            Msg::Library(videos, _, v) => {
                 *(if videos { &mut self.videos } else { &mut self.music }) = Some(v);
                 self.list_rows();
             }
@@ -249,9 +255,7 @@ impl App {
                 self.cues = l.cues;
                 self.cover = l.cover.map(engine::bitmap);
                 self.texts = if self.kept.texts && !self.cues.is_empty() { Texts::File } else { Texts::Off };
-                unsafe {
-                    let _ = SetWindowTextW(hwnd(self.win), &HSTRING::from(format!("{} – {NAME}", self.title)));
-                }
+                self.name();
                 self.restyle();
             }
             Msg::Refused(turn) if !self.engine.current(turn) => {}
@@ -327,7 +331,6 @@ impl App {
             }
             Msg::Binned(..) => self.tell("Ging nicht in den Papierkorb, die Datei ist noch da"),
             Msg::Opened(_) => {
-                self.skip = (None, 0);
                 if std::mem::take(&mut self.bare) {
                     self.kept.sound.on = false;
                     klang::set(&self.kept.sound);
@@ -443,6 +446,7 @@ impl App {
             }
         }
         let playing = self.engine.playing();
+        self.skip.1.at((playing && !self.loading).then(|| self.engine.position()));
         // Smooth or a key may have stopped it, or the power may fail.
         if playing && self.film() && now >= self.kept_at + Duration::from_secs(60) {
             self.kept_at = now;

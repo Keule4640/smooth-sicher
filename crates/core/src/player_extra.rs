@@ -436,12 +436,25 @@ pub fn shift_label(shift: f64) -> String {
     format!("{sign}{} s", s.abs()).replace('.', ",")
 }
 
+/// Windows remembers the place of a window counted from the corner of the work area, `[x, y, w, h]`.
+/// This is the same place counted from the corner of the screen, as it is needed to put it back.
+pub fn on_screen([x, y, w, h]: [i32; 4], screen: (i32, i32), work: (i32, i32)) -> [i32; 4] {
+    [x + work.0 - screen.0, y + work.1 - screen.1, w, h]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const ODD: [f64; 9] = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -5.0, 0.0, 0.3, 9.8, 10.0, 1e9];
 
+    #[test]
+    fn stays_where_it_was() {
+        // A bar at the top, one on the left of a second screen, and none.
+        assert_eq!(on_screen([100, 50, 800, 600], (0, 0), (0, 48)), [100, 98, 800, 600]);
+        assert_eq!(on_screen([-1800, 20, 800, 600], (-1920, -200), (-1860, -200)), [-1740, 20, 800, 600]);
+        assert_eq!(on_screen([100, 50, 800, 600], (0, 0), (0, 0)), [100, 50, 800, 600]);
+    }
     #[test]
     fn cutting() {
         let mut r = Range::new(10.0);

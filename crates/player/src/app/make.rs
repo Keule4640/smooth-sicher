@@ -118,7 +118,7 @@ impl App {
                 self.engine.stop();
                 self.list_rows();
                 self.begin();
-                engine::bin(&self.link, f);
+                self.binning += engine::bin(&self.link, f) as usize;
             }
             _ => {}
         }

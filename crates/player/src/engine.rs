@@ -47,8 +47,8 @@ pub enum Msg {
     /// Files to play, and with which one to begin.
     Files(Vec<String>, usize),
     Add(Vec<String>),
-    /// What is in the folder for music, or for videos.
-    Library(bool, Vec<String>),
+    /// What is in the folder for music, or for videos, and which folder that is.
+    Library(bool, Option<String>, Vec<String>),
 }
 /// How other threads talk to the window.
 #[derive(Clone)]
@@ -477,9 +477,10 @@ impl IFileOperationProgressSink_Impl for OnlyBin_Impl {
     }
 }
 /// Into the recycle bin, never gone for good. The player has just let go of the file, so it may take a moment.
-pub fn bin(link: &Link, path: String) {
+/// `true` when `Msg::Binned` will follow.
+pub fn bin(link: &Link, path: String) -> bool {
     let link = link.clone();
-    let _ = std::thread::Builder::new().name("bin".into()).spawn(move || unsafe {
+    let started = std::thread::Builder::new().name("bin".into()).spawn(move || unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let gone = Arc::new(AtomicBool::new(false));
         let go = || -> Result<()> {
@@ -504,6 +505,7 @@ pub fn bin(link: &Link, path: String) {
         CoUninitialize();
         link.send(Msg::Binned(path, gone.load(SeqCst)));
     });
+    started.is_ok()
 }
 /// One file brings its neighbours along, folders what is in them.
 pub fn gather(link: &Link, paths: Vec<String>, add: bool) {
@@ -549,7 +551,7 @@ pub fn library(link: &Link, videos: bool, folder: Option<String>) {
         let id = if videos { FOLDERID_Videos } else { FOLDERID_Music };
         let mut out = vec![];
         let mut dates = videos.then(Dates::new);
-        if let Some(p) = folder.or_else(|| unsafe { SHGetKnownFolderPath(&id, KF_FLAG_DEFAULT, None) }.ok().map(util::take)) {
+        if let Some(p) = folder.clone().or_else(|| unsafe { SHGetKnownFolderPath(&id, KF_FLAG_DEFAULT, None) }.ok().map(util::take)) {
             collect(Path::new(&p), 8, &mut out, &mut dates);
         }
         out.retain(|p| player::is_video(p) == videos);
@@ -559,7 +561,7 @@ pub fn library(link: &Link, videos: bool, folder: Option<String>) {
         } else {
             out.sort_by(|a, b| player::natural(player::stem(a), player::stem(b)));
         }
-        link.send(Msg::Library(videos, out));
+        link.send(Msg::Library(videos, folder, out));
     });
 }
 #[derive(Clone, Copy, PartialEq)]

@@ -21,7 +21,7 @@ use smooth_compose::glass::{fade, ui_color};
 use smooth_compose::{Align, Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Painter, Shape, TextStyle};
 use smooth_core::color::{readable, rgb, Color, Palette};
 use smooth_core::config::{Config, Theme};
-use smooth_core::player::{self, Cue, Queue, Repeat};
+use smooth_core::player::{self, Cue, Misses, Queue, Repeat};
 use smooth_core::player_extra::{self as extra, End, Range, Shelf};
 use smooth_core::player_sound::{self as sound, Sound};
 use smooth_core::{rect, store, Rect};
@@ -362,6 +362,8 @@ struct App {
     pictures: HashMap<i64, Rc<Bitmap>>,
     edit: Option<Editing>,
     work: Option<cut::Running>,
+    /// Files on their way into the recycle bin.
+    binning: usize,
     note: Option<Note>,
     /// What is remembered could not be written the last time, and what to say about it.
     unsaved: bool,
@@ -376,7 +378,7 @@ struct App {
     /// Files other programs have sent; there may be more in a moment.
     waiting: (Vec<String>, Option<Instant>),
     /// After a file that cannot be played: when to go on, and how many there were in a row.
-    skip: (Option<Instant>, usize),
+    skip: (Option<Instant>, Misses),
     peeked: bool,
     menu_scroll: f32,
     /// How far beside its line a handle was taken.
@@ -600,6 +602,7 @@ impl App {
                 pictures: HashMap::new(),
                 edit: None,
                 work: None,
+                binning: 0,
                 note: None,
                 unsaved: false,
                 unsaid: None,
@@ -609,7 +612,7 @@ impl App {
                 lists: vec![],
                 chase: None,
                 waiting: Default::default(),
-                skip: (None, 0),
+                skip: Default::default(),
                 peeked: false,
                 menu_scroll: 0.0,
                 grab: 0.0,
