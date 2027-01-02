@@ -4,7 +4,8 @@ use crate::date::Date;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
     pub title: String,
-    pub day: Date,
+    /// `None` when none was named. "Today" is named, and may be another day than the one that is looked at.
+    pub day: Option<Date>,
     /// Minutes after midnight. `None` means a thing to do, not an appointment.
     pub minutes: Option<i64>,
 }
@@ -78,7 +79,7 @@ pub fn parse(text: &str, today: Date) -> Option<Entry> {
     read(text, today, crate::i18n::german())
 }
 fn read(text: &str, today: Date, german: bool) -> Option<Entry> {
-    let mut day = today;
+    let mut day = None;
     let mut minutes = None;
     let mut words: Vec<&str> = Vec::new();
     let toks: Vec<&str> = text.split_whitespace().collect();
@@ -106,9 +107,15 @@ fn read(text: &str, today: Date, german: bool) -> Option<Entry> {
                 continue;
             }
         }
-        if day == today {
+        if day.is_none() {
             let hit = match low.as_str() {
-                "today" | "heute" | "dzisiaj" | "dziś" | "dzis" => Some(today),
+                "today" | "heute" | "dzisiaj" | "dziś" | "dzis" => {
+                    // "heute morgen" is this morning.
+                    if low == "heute" && toks.get(i).is_some_and(|t| t.trim_matches([',', ';']).eq_ignore_ascii_case("morgen")) {
+                        i += 1;
+                    }
+                    Some(today)
+                }
                 "tomorrow" | "morgen" | "jutro" => Some(today.add(1)),
                 "pojutrze" | "übermorgen" | "uebermorgen" => Some(today.add(2)),
                 _ => DAYS.iter().position(|n| n.contains(&low.as_str())).or_else(|| short_day(&toks, i - 1).filter(|_| german)).map(|wd| {
@@ -116,8 +123,8 @@ fn read(text: &str, today: Date, german: bool) -> Option<Entry> {
                     today.add(if ahead == 0 { 7 } else { ahead })
                 }),
             };
-            if let Some(d) = hit {
-                day = d;
+            if hit.is_some() {
+                day = hit;
                 drop_joiner(&mut words);
                 continue;
             }
@@ -190,7 +197,7 @@ mod tests {
     #[test]
     fn understands() {
         let t = Date::new(2026, 12, 24); // Thursday
-        let p = |s: &str| parse(s, t).map(|e| (e.title, e.day, e.minutes));
+        let p = |s: &str| parse(s, t).map(|e| (e.title, e.day.unwrap_or(t), e.minutes));
         assert_eq!(p("Dentist 3pm"), Some(("Dentist".into(), t, Some(900))));
         assert_eq!(p("Dentist at 3 pm tomorrow"), Some(("Dentist".into(), t.add(1), Some(900))));
         assert_eq!(p("Zahnarzt morgen um 15:30 Uhr"), Some(("Zahnarzt".into(), t.add(1), Some(930))));
@@ -226,18 +233,18 @@ mod tests {
     #[test]
     fn am_before_a_german_day_is_no_time() {
         let t = Date::new(2026, 12, 24); // Thursday
-        let p = |s: &str| read(s, t, false).map(|e| (e.title, e.day, e.minutes));
+        let p = |s: &str| read(s, t, false).map(|e| (e.title, e.day.unwrap_or(t), e.minutes));
         assert_eq!(p("Party um 12:30 am Samstag"), Some(("Party".into(), t.add(2), Some(750))));
         assert_eq!(p("Team 2 am Freitag"), Some(("Team 2".into(), t.add(1), None)));
         assert_eq!(p("Essen 12:30 am 24.12."), Some(("Essen am 24.12.".into(), t, Some(750))));
         assert_eq!(p("Flight 3 am Monday"), Some(("Flight".into(), t.add(4), Some(180))));
         assert_eq!(p("Flight 12:30 am"), Some(("Flight".into(), t, Some(30))));
-        assert_eq!(read("Party 12:30 am Sa", t, true).map(|e| (e.title, e.day, e.minutes)), Some(("Party".into(), t.add(2), Some(750))));
+        assert_eq!(read("Party 12:30 am Sa", t, true).map(|e| (e.title, e.day.unwrap_or(t), e.minutes)), Some(("Party".into(), t.add(2), Some(750))));
     }
     #[test]
     fn short_german_days_only_in_german() {
         let t = Date::new(2026, 12, 24); // Thursday
-        let p = |s: &str, german| read(s, t, german).map(|e| (e.title, e.day));
+        let p = |s: &str, german| read(s, t, german).map(|e| (e.title, e.day.unwrap_or(t)));
         assert_eq!(p("Zadzwonić do mamy", false), Some(("Zadzwonić do mamy".into(), t)));
         assert_eq!(p("do homework tomorrow", false), Some(("do homework".into(), t.add(1))));
         assert_eq!(p("Zahnarzt am Mo", true), Some(("Zahnarzt".into(), t.add(4))));
@@ -252,7 +259,7 @@ mod tests {
     #[test]
     fn short_german_days_that_are_also_words() {
         let t = Date::new(2026, 12, 24); // Thursday
-        let p = |s: &str| read(s, t, true).map(|e| (e.title, e.day, e.minutes));
+        let p = |s: &str| read(s, t, true).map(|e| (e.title, e.day.unwrap_or(t), e.minutes));
         for plain in ["Kuchen backen so wie Oma", "essen so um 15", "so geht das", "To Do Liste", "to do aufräumen", "do homework", "pasta di mama", "mi casa", "TO DO"] {
             assert_eq!(p(plain), Some((plain.into(), t, None)), "{plain}");
         }
@@ -276,6 +283,24 @@ mod tests {
         for (text, ahead) in [("Zahnarzt Di", 5), ("Zahnarzt am di", 5), ("Zahnarzt am Mo", 4), ("Fr Zahnarzt", 1), ("Zahnarzt am so", 3)] {
             assert_eq!(p(text), Some(("Zahnarzt".into(), t.add(ahead), None)), "{text}");
         }
+    }
+    #[test]
+    fn today_is_a_day_too() {
+        let t = Date::new(2026, 12, 24); // Thursday
+        let p = |s: &str| read(s, t, true).map(|e| (e.title, e.day, e.minutes));
+        for (text, day, minutes) in [
+            ("Anna anrufen", None, None),
+            ("Anna anrufen heute", Some(t), None),
+            ("Anna anrufen heute morgen", Some(t), None),
+            ("heute Morgen, 9:00 Anna anrufen", Some(t), Some(540)),
+            ("Anna anrufen morgen", Some(t.add(1)), None),
+            ("morgen Anna anrufen 9:00", Some(t.add(1)), Some(540)),
+            ("Anna anrufen today", Some(t), None),
+            ("Anna anrufen dziś", Some(t), None),
+        ] {
+            assert_eq!(p(text), Some(("Anna anrufen".into(), day, minutes)), "{text}");
+        }
+        assert_eq!(p("heute für morgen kochen"), Some(("für morgen kochen".into(), Some(t), None)), "the first one counts");
     }
     #[test]
     fn nothing_lasts_less_than_nothing() {
