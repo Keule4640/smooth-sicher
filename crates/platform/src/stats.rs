@@ -109,7 +109,7 @@ fn busiest(all: &[(String, f64)]) -> f32 {
 #[derive(Default)]
 pub struct Sampler {
     cpu: (u64, u64),
-    net: Option<(u64, u64, Instant)>,
+    net: Option<(Carried, Instant)>,
     /// Idle time and clock of each drive, by its number.
     drives: std::collections::HashMap<u32, (i64, i64)>,
     per_process: std::collections::HashMap<u32, u64>,
@@ -139,14 +139,9 @@ impl Sampler {
         unsafe {
             let _ = GlobalMemoryStatusEx(&mut m);
         }
-        let (rx, tx) = traffic();
-        let now = Instant::now();
-        let (mut down, mut up) = (0.0, 0.0);
-        if let Some((r0, t0, at)) = self.net {
-            let s = (now - at).as_secs_f64().max(0.001);
-            (down, up) = (rx.saturating_sub(r0) as f64 / s, tx.saturating_sub(t0) as f64 / s);
-        }
-        self.net = Some((rx, tx, now));
+        let (net, now) = (traffic(), Instant::now());
+        let (down, up) = rates(self.net.map(|n| n.0), net, self.net.map_or(0.0, |n| (now - n.1).as_secs_f64()));
+        self.net = net.map(|n| (n, now));
         let mut disks = disks();
         self.activity(&mut disks);
         let (gpu, gpu_mem) = if GPU.load(Relaxed) { self.gpu.get_or_insert_with(Gpu::new).read() } else { Default::default() };
@@ -214,18 +209,27 @@ impl Sampler {
     }
 }
 
-fn traffic() -> (u64, u64) {
+/// Which interface, and the bytes it has received and sent so far.
+type Carried = (u32, u64, u64);
+/// Bytes per second between two readings. Every interface counts for itself, so only two of the same one say anything.
+fn rates(was: Option<Carried>, now: Option<Carried>, secs: f64) -> (f64, f64) {
+    match (was, now) {
+        (Some(was), Some(now)) if was.0 == now.0 => {
+            let s = secs.max(0.001);
+            (now.1.saturating_sub(was.1) as f64 / s, now.2.saturating_sub(was.2) as f64 / s)
+        }
+        _ => (0.0, 0.0),
+    }
+}
+fn traffic() -> Option<Carried> {
     unsafe {
         // Only the interface that leads to the internet; virtual ones would count twice.
         let mut i = 0u32;
         if GetBestInterface(u32::from_le_bytes([1, 1, 1, 1]), &mut i) != 0 {
-            return (0, 0);
+            return None;
         }
         let mut row = MIB_IF_ROW2 { InterfaceIndex: i, ..Default::default() };
-        if GetIfEntry2(&mut row).is_err() {
-            return (0, 0);
-        }
-        (row.InOctets, row.OutOctets)
+        GetIfEntry2(&mut row).is_ok().then_some((i, row.InOctets, row.OutOctets))
     }
 }
 
@@ -294,5 +298,14 @@ mod tests {
         assert_eq!(busy((10, 100), (10, 100)), 0.0);
         // After a drive was taken out and another has its number.
         assert_eq!(busy((500, 900), (1, 2)), 0.0);
+    }
+    #[test]
+    fn each_interface_counts_for_itself() {
+        assert_eq!(rates(Some((7, 1000, 100)), Some((7, 3000, 200)), 2.0), (1000.0, 50.0));
+        // All it has carried since Windows started did not come in this second.
+        assert_eq!(rates(None, Some((7, 40_000_000_000, 9)), 1.0), (0.0, 0.0), "the network is back");
+        assert_eq!(rates(Some((7, 1000, 100)), Some((9, 40_000_000_000, 9)), 1.0), (0.0, 0.0), "another one");
+        assert_eq!(rates(Some((7, 1000, 100)), None, 1.0), (0.0, 0.0));
+        assert_eq!(rates(Some((7, 1000, 100)), Some((7, 0, 0)), 0.0), (0.0, 0.0), "it began again");
     }
 }
