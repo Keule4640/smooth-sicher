@@ -125,6 +125,9 @@ lie on top without the keyboard. So whoever starts something says so (`App::expe
 not come forward, is brought to the front by us. If the keyboard has moved on in the meantime, nothing happens. If no window comes, the keyboard
 goes back to where it was before Start.
 
+A menu of the bar takes the keyboard too, for the arrow keys. It gives it back when it is closed or when something was chosen that opens nothing
+(`acts::quiet`), but only while the keyboard is still with us.
+
 ## What was copied
 
 `core/stash.rs` keeps the list, `shell/clips.rs` does everything with it. Pictures are saved the way they were copied, each in a folder

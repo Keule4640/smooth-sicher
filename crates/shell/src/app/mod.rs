@@ -59,6 +59,8 @@ pub enum Tick {
     Unhover,
     /// Nothing has come of what was started.
     Passing,
+    /// A menu is gone, and the key that chose from it is still down.
+    Back,
     /// Put what was chosen where the user was writing.
     Paste,
     /// The picture of a screenshot reaches the pill.
@@ -498,6 +500,9 @@ impl App {
     /// Whose keyboard it was before a panel took it, or 0.
     pub fn before(&self) -> isize {
         self.before
+    }
+    pub fn remember(&mut self, before: isize) {
+        self.before = before;
     }
 }
 

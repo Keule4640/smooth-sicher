@@ -1,5 +1,6 @@
 //! Opening and closing panels and menus.
 use super::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_RETURN, VK_SPACE};
 
 impl App {
     // Panels.
@@ -173,6 +174,24 @@ impl App {
             self.focus = None;
             self.dirty |= topic::VIEW;
         }
+    }
+    /// A menu is gone and nothing came of it that wants the keyboard: give it back to whoever had it.
+    pub fn hand_back(&mut self) {
+        self.cancel(Tick::Back);
+        let open = self.shown.menu.is_some() || self.shown.panel.is_some() && !self.soft;
+        if open || self.run.hands_off || self.before == 0 {
+            return;
+        }
+        // Anybody else who has it by now took it on purpose.
+        let front = wins::foreground();
+        if !self.screens.iter().any(|s| s.input == front) || !wins::exists(self.before) {
+            return;
+        }
+        // It would repeat in the other window, and in a chat that sends the message.
+        if win::held(VK_RETURN) || win::held(VK_SPACE) {
+            return self.after(Tick::Back, 12);
+        }
+        wins::activate(std::mem::take(&mut self.before));
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
         self.clear_tray_menu();

@@ -233,6 +233,7 @@ impl App {
                     }
                 }
             }
+            Tick::Back => self.hand_back(),
             Tick::Haul => self.haul(),
             Tick::Look => {
                 self.look_around();
