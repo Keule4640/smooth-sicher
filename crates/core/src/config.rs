@@ -384,15 +384,21 @@ pub struct Command {
     pub run: Vec<String>,
 }
 impl Command {
-    /// `play = Steam, Discord, Spotify`
+    /// `play = Steam, Discord, "C:\Foo, Inc\a.exe"`
     pub fn parse(s: &str) -> Option<Command> {
         let (word, rest) = s.split_once('=')?;
-        let run: Vec<String> = rest.split(',').map(|t| t.trim().trim_matches('"').to_string()).filter(|t| !t.is_empty()).take(12).collect();
+        let (pairs, mut quoted) = (rest.matches('"').count() % 2 == 0, false);
+        let comma = |c: char| {
+            quoted ^= pairs && c == '"';
+            c == ',' && !quoted
+        };
+        let run: Vec<String> = rest.split(comma).map(|t| t.trim().trim_matches('"').to_string()).filter(|t| !t.is_empty()).take(12).collect();
         let word = word.trim().to_string();
         (!word.is_empty() && !run.is_empty()).then_some(Command { word, run })
     }
     pub fn text(&self) -> String {
-        format!("{} = {}", self.word, self.run.join(", "))
+        let run: Vec<String> = self.run.iter().map(|r| if r.contains(',') { format!("\"{r}\"") } else { r.clone() }).collect();
+        format!("{} = {}", self.word, run.join(", "))
     }
 }
 /// How everything looks, under a name.
@@ -795,5 +801,14 @@ mod tests {
         // Half a town is none, and a list in which nothing makes sense is as good as not there.
         let c = Config::parse("[weather]\nunits = \"fahrenheit\"\ntown = { name = \"X\", region = \"\", lat = \"far\", lon = 1.0 }\n[bar]\npins = [5]\norder = [\"new\"]\n");
         assert_eq!((c.weather.town, c.weather.units, c.bar.pins, c.bar.order), (None, Units::Fahrenheit, None, Bar::default().order));
+    }
+    #[test]
+    fn a_comma_in_quotes_belongs_to_the_name() {
+        let c = Command::parse(r#"play = "C:\Foo, Inc\a.exe", Steam"#).unwrap();
+        assert_eq!(c.run, [r"C:\Foo, Inc\a.exe", "Steam"]);
+        assert_eq!(c.text(), r#"play = "C:\Foo, Inc\a.exe", Steam"#);
+        assert_eq!(Command::parse(&c.text()), Some(c));
+        // A quote that is never closed holds nothing together.
+        assert_eq!(Command::parse("play = \"Steam, Discord").unwrap().run, ["Steam", "Discord"]);
     }
 }
