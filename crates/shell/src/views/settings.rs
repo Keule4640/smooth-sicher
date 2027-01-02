@@ -35,6 +35,11 @@ fn page(p: Page) -> (char, &'static str) {
     }
 }
 
+/// How high an entry of the list of pages is. On a small screen they move together, or the last ones could not be reached.
+fn entry(room: f32) -> f32 {
+    (room / Page::ALL.len() as f32).floor().min(40.0)
+}
+
 pub fn draw(ui: &mut Ui, p: Page) {
     let c = ui.c;
     let mut a = ui.p.area();
@@ -45,14 +50,16 @@ pub fn draw(ui: &mut Ui, p: Page) {
     top.cut_left(10.0);
     ui.text(smooth_core::APP, top, 15.0, 600, c.text);
     nav.cut_top(6.0);
+    let high = entry(nav.h);
     for x in Page::ALL {
-        let r = nav.cut_top(40.0).inset(0.0, 1.5);
+        let r = nav.cut_top(high).inset(0.0, 1.5);
+        let round = 12.0_f32.min(r.h / 2.0);
         let on = x == p;
         let (gl, name) = page(x);
         if on {
-            ui.out.ring = Some((r, 12.0));
+            ui.out.ring = Some((r, round));
         }
-        ui.spot(r, name, 12.0, Act::Open(What::Settings(x))).role = Role::Radio(on);
+        ui.spot(r, name, round, Act::Open(What::Settings(x))).role = Role::Radio(on);
         let mut q = r.inset(11.0, 0.0);
         ui.p.icon(gl, q.cut_left(18.0), 15.0, if on { c.accent } else { c.dim });
         q.cut_left(11.0);
@@ -670,4 +677,17 @@ fn accent(l: &mut List) {
 fn short_url(u: &str) -> String {
     let host = u.split("//").nth(1).unwrap_or(u).split('/').next().unwrap_or(u);
     format!("{host}/…")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn every_page_can_be_reached_on_a_small_screen() {
+        let n = Page::ALL.len() as f32;
+        assert_eq!((entry(620.0), entry(n * 40.0)), (40.0, 40.0), "nothing changes where there is room");
+        for room in [370.0, 450.0, 519.0] {
+            assert!(entry(room) * n <= room && entry(room) >= 25.0);
+        }
+    }
 }
