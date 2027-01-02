@@ -165,7 +165,7 @@ pub fn remove(ask: bool) -> Result<()> {
     clean();
     if is_there() && std::fs::remove_file(target()).is_err() {
         // A running program cannot be deleted, but it can be moved to where Windows clears up.
-        std::fs::rename(target(), std::env::temp_dir().join(format!("smooth-tasks-removed-{}.exe", std::process::id()))).map_err(wrong)?;
+        util::move_away(&target(), &format!("smooth-tasks-removed-{}.exe", std::process::id())).map_err(wrong)?;
     }
     util::reg_delete_tree(USER, REMOVE);
     let _ = std::fs::remove_file(shortcut());

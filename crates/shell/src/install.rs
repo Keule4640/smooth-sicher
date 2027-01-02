@@ -180,8 +180,7 @@ pub fn uninstall() -> Done {
         crate::update::clean();
         // A running program cannot delete itself, but it can be moved. No hidden command is needed
         // for that: it goes to the folder for temporary files, which Windows can clear.
-        let away = std::env::temp_dir().join(format!("smooth-removed-{}.exe", std::process::id()));
-        std::fs::rename(&to, &away).map_err(wrong)?;
+        util::move_away(&to, &format!("smooth-removed-{}.exe", std::process::id())).map_err(wrong)?;
         let _ = std::fs::remove_dir(home());
     } else {
         let _ = std::fs::remove_file(&to);

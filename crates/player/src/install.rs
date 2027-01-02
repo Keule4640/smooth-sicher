@@ -245,11 +245,11 @@ pub fn remove(ask: bool) -> Result<()> {
     clean();
     let klang = target().with_file_name(crate::klang::FILE);
     if klang.is_file() && std::fs::remove_file(&klang).is_err() {
-        let _ = std::fs::rename(&klang, std::env::temp_dir().join(format!("smooth-klang-removed-{}.dll", std::process::id())));
+        let _ = util::move_away(&klang, &format!("smooth-klang-removed-{}.dll", std::process::id()));
     }
     if installed() {
         // A running program cannot delete itself, but it can be moved to where Windows clears up.
-        std::fs::rename(target(), std::env::temp_dir().join(format!("smooth-player-removed-{}.exe", std::process::id()))).map_err(wrong)?;
+        util::move_away(&target(), &format!("smooth-player-removed-{}.exe", std::process::id())).map_err(wrong)?;
     } else {
         // The one that just ran may hold its file a moment longer than its window.
         for _ in 0..25 {
