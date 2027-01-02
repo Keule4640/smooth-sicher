@@ -361,7 +361,10 @@ pub enum Pill {
     Code,
     Timer,
     Media,
-    Next(usize),
+    Next {
+        title: String,
+        start: i64,
+    },
     Idle,
 }
 
@@ -667,8 +670,8 @@ impl State {
             Pill::Timer
         } else if self.track.as_ref().is_some_and(|t| t.playing) {
             Pill::Media
-        } else if let Some(i) = self.next_event() {
-            Pill::Next(i)
+        } else if let Some((title, start)) = self.next_event() {
+            Pill::Next { title: title.into(), start }
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
         } else if self.track.is_some() {
@@ -695,9 +698,12 @@ impl State {
     pub fn alert(&self, t: &Task) -> bool {
         t.windows.iter().any(|w| self.attention.contains(w)) || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.phase.waits())
     }
-    /// An event starting within the hour.
-    fn next_event(&self) -> Option<usize> {
-        self.events.iter().position(|e| !e.all_day && e.start >= self.now - 300 && e.start <= self.now + 3600)
+    /// What and when: an event starting within the hour, from a calendar or an own one.
+    fn next_event(&self) -> Option<(&str, i64)> {
+        let others = self.events.iter().filter(|e| !e.all_day).map(|e| (e.title.as_str(), e.start));
+        // An own one without a time is kept as midnight and means the whole day.
+        let own = self.own.iter().filter(|e| smooth_core::date::minutes(e.start) != 0).map(|e| (e.title.as_str(), e.start));
+        others.chain(own).filter(|e| e.1 >= self.now - 300 && e.1 <= self.now + 3600).min_by_key(|e| e.1)
     }
     /// Events of one day, own ones included, in order: start, end, title, place, index of an own event.
     pub fn agenda(&self, day: Date) -> Vec<(i64, i64, String, String, Option<usize>)> {
@@ -754,6 +760,24 @@ mod tests {
         // With a single bar nothing may go missing.
         st.cfg.bar.all_screens = false;
         assert_eq!(shown(&st, 1), "pin0 a2 b1");
+    }
+    #[test]
+    fn own_events_are_told_like_those_from_a_calendar() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, german: false, accent: None });
+        let d = Date::new(2026, 5, 14);
+        let next = |st: &State| if let Pill::Next { title, .. } = st.pill() { title } else { String::new() };
+        st.now = d.at(14 * 60 + 10);
+        st.own = [("Later", 16 * 60), ("Dentist", 15 * 60)].map(|(t, m)| OwnEvent { title: t.into(), start: d.at(m) }).into();
+        assert_eq!(next(&st), "Dentist");
+        // Whichever comes first.
+        st.events = vec![Event { title: "Call".into(), place: String::new(), start: d.at(14 * 60 + 30), end: d.at(15 * 60), all_day: false }];
+        assert_eq!(next(&st), "Call");
+        st.now = d.at(14 * 60 + 40);
+        assert_eq!(next(&st), "Dentist");
+        // What was written down without a time has none to count down to.
+        st.own = vec![OwnEvent { title: "Birthday".into(), start: d.add(1).at(0) }];
+        st.now = d.at(23 * 60 + 30);
+        assert_eq!(next(&st), "");
     }
     #[test]
     fn a_holiday_lasts_all_day() {
