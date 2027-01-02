@@ -852,6 +852,10 @@ impl App {
             return self.say("Wichtige Teile von Windows dürfen nicht langsamer laufen.");
         }
         self.change("Der Effizienzmodus ließ sich nicht umschalten.", |p, born| procs::set_eco(p, born, on));
+        // The priority may be the same as before.
+        for p in self.s.picked() {
+            self.s.procs.all.entry(p).and_modify(|p| p.switched = true);
+        }
     }
     fn leave(&mut self, off: bool) {
         let Some(Pick::Person(id)) = self.s.pick else { return };
@@ -1003,6 +1007,7 @@ impl App {
 mod tests {
     use super::*;
     use std::process::{Child, Command, Stdio};
+    use windows::Win32::System::Threading::IDLE_PRIORITY_CLASS;
     /// A process of our own that may be ended.
     struct Ping(Child);
     impl Ping {
@@ -1094,5 +1099,20 @@ mod tests {
         a.s.menu = Some(Menu { at: (0.0, 0.0), now: None, entries: a.s.entries() });
         a.key(VK_DOWN);
         assert!(a.s.picked_row() == Some(2) && a.s.menu.is_none());
+    }
+    #[test]
+    fn efficiency_mode_shows_at_low_priority_too() {
+        let x = Ping::new();
+        let Some(mut a) = app(Tab::Details) else { return };
+        a.choose(Some(Pick::Process(x.id())));
+        procs::set_priority(x.id(), a.s.procs.all[&x.id()].born, IDLE_PRIORITY_CLASS).unwrap();
+        measure(&mut a.s, &mut None);
+        assert!(!a.s.saves());
+        a.eco();
+        measure(&mut a.s, &mut None);
+        assert!(a.s.saves());
+        a.eco();
+        measure(&mut a.s, &mut None);
+        assert!(!a.s.saves());
     }
 }

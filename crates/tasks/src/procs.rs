@@ -76,6 +76,8 @@ pub struct Proc {
     pub stopped: bool,
     /// Whose it is, once somebody asked; empty where Windows does not say.
     pub user: Option<Rc<str>>,
+    /// Efficiency mode was switched, so it is looked at again.
+    pub switched: bool,
     time: i64,
     bytes: i64,
     seen: u32,
@@ -163,6 +165,7 @@ impl Procs {
                             eco: false,
                             stopped: false,
                             user: None,
+                            switched: false,
                             time,
                             bytes,
                             seen: 0,
@@ -172,7 +175,7 @@ impl Procs {
                 };
                 (p.time, p.bytes, p.seen) = (time, bytes, self.turn);
                 (p.threads, p.handles) = (e.threads, e.handles);
-                if p.priority != e.priority {
+                if p.priority != e.priority || std::mem::take(&mut p.switched) {
                     p.priority = e.priority;
                     p.eco = e.priority == LOW && eco(pid);
                 }
