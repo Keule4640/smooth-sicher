@@ -409,6 +409,8 @@ fn list_services(s: &mut State) -> bool {
 fn measure(s: &mut State, net: &mut Option<Net>) -> bool {
     s.perf.sample();
     s.gpu.sample();
+    let born = |s: &State| if let Some(Pick::Process(p)) = s.pick { s.procs.all.get(&p).map(|p| p.born) } else { None };
+    let was = born(s);
     if !matches!(s.tab, Tab::Processes | Tab::Users) {
         *net = None;
     }
@@ -419,6 +421,10 @@ fn measure(s: &mut State, net: &mut Option<Net>) -> bool {
             }
             let bytes = net.as_ref().map(Net::take).unwrap_or_default();
             s.procs.sample(&mut s.programs, &bytes);
+            // The number has a new owner, whom nobody has chosen.
+            if born(s) != was {
+                (s.pick, s.menu) = (None, None);
+            }
             s.gpu.share(&mut s.procs.all);
             if s.tab == Tab::Users {
                 s.people = sessions::list().into_iter().map(|p| Person { session: p.id, name: p.name, active: p.active, sum: Default::default(), pids: vec![] }).collect();
@@ -435,6 +441,9 @@ fn measure(s: &mut State, net: &mut Option<Net>) -> bool {
         }
         Tab::Details => {
             s.procs.sample(&mut s.programs, &HashMap::new());
+            if born(s) != was {
+                (s.pick, s.menu) = (None, None);
+            }
             s.procs.name_users();
             s.arrange();
             true
@@ -1036,5 +1045,23 @@ mod tests {
         s.unfolded.clear();
         s.arrange();
         assert!(s.picked().is_empty());
+    }
+    #[test]
+    fn a_used_number_is_not_chosen() {
+        let x = Ping::new();
+        for tab in [Tab::Details, Tab::Processes] {
+            let mut s = page(tab);
+            s.unfolded.extend(s.groups.iter().map(|g| g.program));
+            // Two of them, so that there is a row for each.
+            let _y = Ping::new();
+            measure(&mut s, &mut None);
+            s.pick = Some(Pick::Process(x.id()));
+            measure(&mut s, &mut None);
+            assert_eq!(s.picked(), [x.id()]);
+            // Until now somebody else had the number.
+            s.procs.all.get_mut(&x.id()).unwrap().born -= 1;
+            measure(&mut s, &mut None);
+            assert!(s.picked().is_empty());
+        }
     }
 }
