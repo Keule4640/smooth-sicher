@@ -22,7 +22,7 @@ use smooth_compose::{Align, Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Pai
 use smooth_core::color::{readable, rgb, Color, Palette};
 use smooth_core::config::{Config, Theme};
 use smooth_core::player::{self, Cue, Misses, Queue, Repeat};
-use smooth_core::player_extra::{self as extra, End, Range, Shelf};
+use smooth_core::player_extra::{self as extra, End, Handing, Range, Shelf, Whereabouts};
 use smooth_core::player_sound::{self as sound, Sound};
 use smooth_core::{rect, store, Rect};
 use smooth_platform::clipboard;
@@ -268,6 +268,8 @@ thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
     static HIDDEN: Cell<bool> = const { Cell::new(false) };
     static FRAMELESS: Cell<bool> = const { Cell::new(false) };
+    /// The window is about to go and takes no more files.
+    static LEAVING: Cell<bool> = const { Cell::new(false) };
     static MINI: Cell<bool> = const { Cell::new(false) };
     /// We are putting the window somewhere ourselves; Windows need not suggest a size.
     static PLACING: Cell<bool> = const { Cell::new(false) };
@@ -448,26 +450,42 @@ struct App {
     keep_on: bool,
 }
 
+/// Sends the names to the window that is there already. Whether it took them; `None` without one.
+/// What it has not taken in time does not reach it later either, so it can be sent again.
+unsafe fn hand(text: &[u16]) -> Option<bool> {
+    unsafe {
+        let h = FindWindowW(CLASS, None).ok()?;
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        let _ = AllowSetForegroundWindow(pid);
+        let c = COPYDATASTRUCT { dwData: PATHS, cbData: size_of_val(text) as u32, lpData: text.as_ptr() as _ };
+        let mut taken = 0;
+        let answered = SendMessageTimeoutW(h, WM_COPYDATA, WPARAM(0), LPARAM(&c as *const _ as isize), SMTO_ABORTIFHUNG, 3000, Some(&mut taken));
+        Some(answered.0 != 0 && taken == 1)
+    }
+}
+
 pub fn run(args: Vec<String>) -> Result<()> {
     unsafe {
         let files: Vec<String> =
             args.iter().filter_map(|a| std::path::absolute(a).ok()).filter(|p| p.as_os_str().to_string_lossy().starts_with(r"\\") || p.exists()).map(|p| p.to_string_lossy().into_owned()).collect();
         // One window for everything: a second start hands its files to the first.
-        let _one = CreateMutexW(None, false, w!("SmoothPlayerOnlyOne"))?;
-        if GetLastError() == ERROR_ALREADY_EXISTS {
-            for _ in 0..40 {
-                if let Ok(h) = FindWindowW(CLASS, None) {
-                    let mut pid = 0;
-                    GetWindowThreadProcessId(h, Some(&mut pid));
-                    let _ = AllowSetForegroundWindow(pid);
-                    let text: Vec<u16> = files.join("\n").encode_utf16().collect();
-                    let c = COPYDATASTRUCT { dwData: PATHS, cbData: (text.len() * 2) as u32, lpData: text.as_ptr() as _ };
-                    let _ = SendMessageTimeoutW(h, WM_COPYDATA, WPARAM(0), LPARAM(&c as *const _ as isize), SMTO_ABORTIFHUNG, 3000, None);
-                    return Ok(());
-                }
-                std::thread::sleep(Duration::from_millis(75));
+        let start = Instant::now();
+        let text: Vec<u16> = files.join("\n").encode_utf16().collect();
+        let _one = loop {
+            let one = CreateMutexW(None, false, w!("SmoothPlayerOnlyOne"))?;
+            if GetLastError() != ERROR_ALREADY_EXISTS {
+                break one;
             }
-        }
+            match extra::handing(hand(&text), start.elapsed()) {
+                Handing::Done => return Ok(()),
+                Handing::Alone => break one,
+                Handing::Again => {}
+            }
+            // Let go of it, or the end of the first one would not be noticed.
+            let _ = CloseHandle(one);
+            std::thread::sleep(Duration::from_millis(75));
+        };
         let _queue = CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })?;
         let hi = GetModuleHandleW(None)?;
         // Inside of Smooth the first one is that of Smooth, and the second one ours.

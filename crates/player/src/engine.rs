@@ -1,6 +1,7 @@
 //! Playing files. Windows does the decoding, so whatever its own player can play works here too.
 use smooth_compose::Bitmap;
 use smooth_core::player::{self, Cue};
+use smooth_core::player_extra::{whereabouts, Whereabouts};
 use smooth_platform::{image, util};
 use std::fs::File;
 use std::io::Write;
@@ -42,8 +43,10 @@ pub enum Msg {
     Folder(bool, String),
     /// A file that was played some time ago, and is not there any more.
     Gone(String),
-    /// Whether the file is in the recycle bin now.
-    Binned(String, bool),
+    /// It cannot be told whether that file is still there.
+    Away,
+    /// Whether the file is in the recycle bin now, and what there is where it was.
+    Binned(String, bool, Whereabouts),
     Next,
     Previous,
     /// Files to play, and with which one to begin.
@@ -515,7 +518,8 @@ pub fn bin(link: &Link, path: String) -> bool {
             }
         }
         CoUninitialize();
-        link.send(Msg::Binned(path, gone.load(SeqCst)));
+        let left = whereabouts(&path);
+        link.send(Msg::Binned(path, gone.load(SeqCst), left));
     });
     started.is_ok()
 }

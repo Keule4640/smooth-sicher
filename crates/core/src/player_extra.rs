@@ -346,6 +346,44 @@ pub fn precise(seconds: f64) -> String {
     format!("{},{}", crate::player::clock((tenths / 10) as f64), tenths % 10)
 }
 
+/// What has become of a file that was played once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Whereabouts {
+    There,
+    /// Its folder can be reached, and it is not in there any more.
+    Gone,
+    /// Nobody can tell: the drive is not connected, the other computer is off, or it may not be read.
+    Unknown,
+}
+/// May take long when it has to ask another computer.
+pub fn whereabouts(path: &str) -> Whereabouts {
+    match std::fs::metadata(path) {
+        Ok(m) if m.is_file() => Whereabouts::There,
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Whereabouts::Unknown,
+        _ if std::path::Path::new(path).parent().is_some_and(|d| std::fs::read_dir(d).is_ok()) => Whereabouts::Gone,
+        _ => Whereabouts::Unknown,
+    }
+}
+
+/// What a second start does with its files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Handing {
+    Done,
+    Again,
+    /// Nobody takes them: a window of its own.
+    Alone,
+}
+/// `taken`: what the window of the first one said, `None` without a window. That one may be about to
+/// begin, to end, or be stuck; after `waited` somebody wants to see the film all the same.
+pub fn handing(taken: Option<bool>, waited: std::time::Duration) -> Handing {
+    match taken {
+        Some(true) => Handing::Done,
+        Some(false) if waited.as_secs() < 12 => Handing::Again,
+        None if waited.as_secs() < 3 => Handing::Again,
+        _ => Handing::Alone,
+    }
+}
+
 /// A quarter turn further. 0 to 3.
 pub fn rotate(turn: u32) -> u32 {
     (turn % 4 + 1) % 4
@@ -597,6 +635,28 @@ mod tests {
         s.clear_recent();
         s.forget("x");
         assert!(s.recent.is_empty());
+    }
+    #[test]
+    fn only_what_is_really_gone() {
+        let dir = std::env::temp_dir().join(format!("smooth-where-{}", std::process::id()));
+        let file = dir.join("film.mp4").to_string_lossy().into_owned();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&file, "x").unwrap();
+        let there = whereabouts(&file);
+        std::fs::remove_file(&file).unwrap();
+        let gone = whereabouts(&file);
+        std::fs::remove_dir(&dir).unwrap();
+        // A whole folder that is missing looks the same as one on a drive that is.
+        assert_eq!((there, gone, whereabouts(&file)), (Whereabouts::There, Whereabouts::Gone, Whereabouts::Unknown));
+        assert_eq!((whereabouts("film-that-is-nowhere.mp4"), whereabouts("")), (Whereabouts::Unknown, Whereabouts::Unknown));
+    }
+    #[test]
+    fn files_are_never_lost() {
+        let after = |taken, ms| handing(taken, std::time::Duration::from_millis(ms));
+        assert_eq!((after(Some(true), 0), after(Some(true), 60_000)), (Handing::Done, Handing::Done));
+        // Busy or ending: once more, but not for ever.
+        assert_eq!((after(Some(false), 0), after(Some(false), 11_000), after(Some(false), 12_000)), (Handing::Again, Handing::Again, Handing::Alone));
+        assert_eq!((after(None, 0), after(None, 2900), after(None, 3000)), (Handing::Again, Handing::Again, Handing::Alone));
     }
     #[test]
     fn share_stays_in_bounds() {
