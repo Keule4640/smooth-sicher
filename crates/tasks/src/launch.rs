@@ -1,11 +1,13 @@
 //! Starting something by its name, as the Run window of Windows does.
 use crate::model;
 use smooth_platform::util;
+use std::path::{Path, PathBuf};
 use windows::core::*;
 use windows::Win32::System::Com::*;
+use windows::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Shell::*;
-use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY, SW_SHOWNORMAL};
+use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, GetShellWindow, ASFW_ANY, SW_SHOWNORMAL};
 
 /// What to start, and what to hand to it. A path with spaces that is there needs no quotes.
 fn split(text: &str, there: impl Fn(&str) -> bool) -> (&str, &str) {
@@ -17,6 +19,18 @@ fn split(text: &str, there: impl Fn(&str) -> bool) -> (&str, &str) {
     let after = t.find(file).map_or(t.len(), |i| i + file.len());
     (file, t[after..].trim_start_matches('"').trim())
 }
+/// The folder of Windows, asked of Windows itself and not of a variable.
+pub fn windows() -> PathBuf {
+    let mut b = [0u16; 260];
+    unsafe { GetSystemWindowsDirectoryW(Some(&mut b)) };
+    PathBuf::from(util::text(&b))
+}
+/// Is Explorer itself meant, the one in the folder of Windows, and not a folder it is to open?
+fn explorer(file: &str, args: &str, windows: &Path) -> bool {
+    let name = file.to_lowercase();
+    let name = name.strip_suffix(".exe").unwrap_or(&name);
+    args.is_empty() && (name == "explorer" || name == windows.join("explorer").to_string_lossy().to_lowercase())
+}
 /// Without `admin` it gets the rights of the desktop, also when this program has more.
 pub fn start(text: &str, admin: bool, elevated: bool) -> Result<()> {
     let text = crate::startup::expand(text.trim());
@@ -25,6 +39,12 @@ pub fn start(text: &str, admin: bool, elevated: bool) -> Result<()> {
     unsafe {
         let _ = AllowSetForegroundWindow(ASFW_ANY);
         if elevated && !admin {
+            // Without Explorer there is no desktop that could start it. Started by us it would be an administrator, and so
+            // would be everything that is opened from it.
+            let windows = windows();
+            if GetShellWindow().is_invalid() && explorer(file, args, &windows) {
+                return crate::admin::start_plain(&windows.join("explorer.exe"), &windows);
+            }
             return from_desktop(file, args, &home);
         }
         let (file, args, home) = (HSTRING::from(file), HSTRING::from(args), HSTRING::from(home));
@@ -85,6 +105,14 @@ mod tests {
         assert_eq!(split(r"C:\a b\c.exe -x", no), (r"C:\a b\c.exe", "-x"));
         assert_eq!(split(r"C:\My Files", |_| true), (r"C:\My Files", ""));
         assert_eq!(split("", no), ("", ""));
+    }
+    #[test]
+    fn only_explorer_itself_is_the_desktop() {
+        let is = |file, args| explorer(file, args, Path::new(r"C:\Windows"));
+        assert!(is("explorer", "") && is("Explorer.EXE", "") && is(r"c:\windows\explorer.exe", ""));
+        // A folder, and programs of the same name elsewhere.
+        assert!(!is("explorer", r"C:\Users") && !is(r"D:\explorer.exe", "") && !is(r".\explorer.exe", "") && !is("notepad", "") && !is("iexplorer", ""));
+        assert!(windows().join("explorer.exe").is_file());
     }
     #[test]
     fn names_are_looked_up() {

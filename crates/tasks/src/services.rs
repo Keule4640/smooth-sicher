@@ -86,22 +86,26 @@ pub fn list() -> Vec<Service> {
     out
 }
 
-/// Waits until it is done; not for the thread of the window.
-pub fn act(name: &str, what: Do) -> Result<()> {
+/// Is the wait for `goal` over, and did the service get there? One that was to start may have ended again: without an
+/// error it just had nothing more to do, otherwise it says why.
+fn arrived(goal: SERVICE_STATUS_CURRENT_STATE, now: &SERVICE_STATUS) -> Option<Result<bool>> {
+    if now.dwCurrentState == goal {
+        return Some(Ok(true));
+    }
+    (goal == SERVICE_RUNNING && now.dwCurrentState == SERVICE_STOPPED).then(|| if now.dwWin32ExitCode == 0 { Ok(false) } else { Err(WIN32_ERROR(now.dwWin32ExitCode).into()) })
+}
+/// Waits until it is done; not for the thread of the window. False when it was started and has ended again by itself.
+pub fn act(name: &str, what: Do) -> Result<bool> {
     unsafe {
         let m = manager(SC_MANAGER_CONNECT)?;
         let s = Handle(OpenServiceW(m.0, &HSTRING::from(name), SERVICE_START | SERVICE_STOP | SERVICE_QUERY_STATUS)?);
-        let wait = |goal: SERVICE_STATUS_CURRENT_STATE| -> Result<()> {
+        let wait = |goal: SERVICE_STATUS_CURRENT_STATE| -> Result<bool> {
             let since = Instant::now();
             loop {
                 let mut now = SERVICE_STATUS::default();
                 QueryServiceStatus(s.0, &mut now)?;
-                if now.dwCurrentState == goal {
-                    return Ok(());
-                }
-                // One that was to start and has stopped again says why.
-                if goal == SERVICE_RUNNING && now.dwCurrentState == SERVICE_STOPPED && now.dwWin32ExitCode != 0 {
-                    return Err(WIN32_ERROR(now.dwWin32ExitCode).into());
+                if let Some(r) = arrived(goal, &now) {
+                    return r;
                 }
                 if since.elapsed() > Duration::from_secs(30) {
                     return Err(ERROR_SERVICE_REQUEST_TIMEOUT.into());
@@ -116,19 +120,30 @@ pub fn act(name: &str, what: Do) -> Result<()> {
         }
         if what != Do::Stop {
             StartServiceW(s.0, None)?;
-            wait(SERVICE_RUNNING)?;
+            return wait(SERVICE_RUNNING);
         }
-        Ok(())
+        Ok(true)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    #[test]
+    fn a_service_may_be_done_at_once() {
+        let now = |state, code| SERVICE_STATUS { dwCurrentState: state, dwWin32ExitCode: code, ..Default::default() };
+        let start = |state, code| arrived(SERVICE_RUNNING, &now(state, code)).map(|r| r.map_err(|e| e.code()));
+        assert_eq!(start(SERVICE_STOPPED, 0), Some(Ok(false)));
+        assert_eq!(start(SERVICE_STOPPED, 5), Some(Err(ERROR_ACCESS_DENIED.to_hresult())));
+        assert_eq!((start(SERVICE_START_PENDING, 0), start(SERVICE_RUNNING, 0)), (None, Some(Ok(true))));
+        assert!(arrived(SERVICE_STOPPED, &now(SERVICE_STOP_PENDING, 0)).is_none());
+        assert!(arrived(SERVICE_STOPPED, &now(SERVICE_STOPPED, 5)).is_some_and(|r| r.is_ok()));
+    }
     #[test]
     fn there_are_services() {
-        let l = super::list();
+        let l = list();
         assert!(l.len() > 50, "{}", l.len());
         let rpc = l.iter().find(|s| s.name.eq_ignore_ascii_case("RpcSs")).unwrap();
-        assert!(rpc.state == super::State::Running && rpc.pid > 4 && !rpc.stoppable);
+        assert!(rpc.state == State::Running && rpc.pid > 4 && !rpc.stoppable);
     }
 }

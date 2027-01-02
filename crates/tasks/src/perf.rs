@@ -34,6 +34,7 @@ impl History {
     }
 }
 
+#[derive(Default)]
 pub struct Drive {
     pub number: u32,
     pub letters: String,
@@ -45,8 +46,10 @@ pub struct Drive {
     pub written: History,
     was: Option<DISK_PERFORMANCE>,
 }
+#[derive(Default)]
 pub struct Adapter {
-    index: u32,
+    /// The number Windows has for it.
+    pub index: u32,
     pub name: String,
     pub about: String,
     /// Bits per second.

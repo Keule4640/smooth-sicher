@@ -118,6 +118,17 @@ pub enum Row {
     Past(usize),
     Person(usize),
 }
+/// What a graph belongs to. Its place changes when drives and adapters come and go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Device {
+    Cpu,
+    Memory,
+    /// By the numbers of Windows.
+    Drive(u32),
+    Adapter(u32),
+    /// These stay as they are.
+    Card(usize),
+}
 pub struct Menu {
     pub at: (f32, f32),
     /// The one that is so already.
@@ -127,6 +138,8 @@ pub struct Menu {
 
 pub struct State {
     pub admin: bool,
+    /// A newer one is installed.
+    pub old: bool,
     pub tab: Tab,
     pub programs: Programs,
     pub procs: Procs,
@@ -346,6 +359,11 @@ impl State {
     pub fn graphs(&self) -> usize {
         2 + self.perf.drives.len() + self.perf.adapters.len() + self.gpu.cards.len()
     }
+    /// What they belong to, in the same order.
+    pub fn devices(&self) -> Vec<Device> {
+        let (drives, adapters) = (self.perf.drives.iter().map(|d| Device::Drive(d.number)), self.perf.adapters.iter().map(|a| Device::Adapter(a.index)));
+        [Device::Cpu, Device::Memory].into_iter().chain(drives).chain(adapters).chain((0..self.gpu.cards.len()).map(Device::Card)).collect()
+    }
     pub fn card_shown(&self) -> Option<&Card> {
         self.gpu.cards.get(self.graph.checked_sub(2 + self.perf.drives.len() + self.perf.adapters.len())?)
     }
@@ -483,6 +501,12 @@ impl Page<'_, '_> {
             self.p.icon(glyph, rect(r.x + 12.0, r.y, 20.0, r.h), 15.0, if now { c.accent } else { c.dim });
             self.left(name, rect(r.x + 42.0, r.y, r.w - 48.0, r.h), 13.5, if now { 600 } else { 400 }, c.text);
             self.spots.push((r, act));
+        }
+        // Small windows have no room for it.
+        let r = rect(EDGE + 4.0, h - 94.0 - 96.0, SIDE - 2.0 * EDGE - 8.0, 88.0);
+        if self.s.old && r.y >= TOP + TABS.len() as f32 * 42.0 {
+            let style = TextStyle { size: 11.5, weight: 400, align: Align::Left, color: c.dim, wrap: true };
+            self.p.text("Diese Version ist veraltet. Schließe sie und öffne Smooth Task Manager einmal über das Startmenü.", r, style);
         }
         self.button(rect(EDGE, h - 94.0, SIDE - 2.0 * EDGE, 36.0), "Neuer Task", Act::Start, false, true);
         let r = rect(EDGE, h - 50.0, SIDE - 2.0 * EDGE, 38.0);

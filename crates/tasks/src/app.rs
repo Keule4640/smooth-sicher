@@ -9,7 +9,7 @@ use crate::procs::{self, Procs};
 use crate::programs::{Found, Programs};
 use crate::services::{self, Do};
 use crate::view::{self, Act, Menu, Pick, Row, Spot, State, Tab, ROW, TABS, TOP};
-use crate::{admin, launch, sessions, startup, NAME};
+use crate::{admin, instead, launch, sessions, startup, NAME};
 use smooth_compose::{Backdrop, Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::{rgb, Palette};
 use smooth_core::config::{Config, Theme};
@@ -49,8 +49,10 @@ pub enum Msg {
     Programs(Vec<Found>),
     /// What programs have used, or why that is not known.
     Past(std::result::Result<Vec<Past>, String>),
-    /// A service got there, or why not.
-    Service(std::result::Result<(), String>),
+    /// A service is no longer on its way, and what there is to say about that.
+    Service(Option<String>),
+    /// This is an old copy, and a newer one is installed.
+    Old,
 }
 /// How other threads reach the window.
 #[derive(Clone)]
@@ -178,12 +180,27 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     }
 }
 
+/// Our window and its process, unless it is the one of `leaving`, which is about to close. For that one we wait.
+fn there<W>(leaving: Option<u32>, mut find: impl FnMut() -> Option<(W, u32)>) -> Option<(W, u32)> {
+    // A little more than 5 seconds; after that it will not close any more, or cannot.
+    for _ in 0..100 {
+        let found = find()?;
+        if Some(found.1) != leaving {
+            return Some(found);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    None
+}
 /// Is there a window already? Then it comes to the front.
-pub fn call() -> bool {
+pub fn call(leaving: Option<u32>) -> bool {
     unsafe {
-        let Ok(h) = FindWindowW(CLASS, None) else { return false };
-        let mut pid = 0;
-        GetWindowThreadProcessId(h, Some(&mut pid));
+        let find = || {
+            let (h, mut pid) = (FindWindowW(CLASS, None).ok()?, 0);
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            Some((h, pid))
+        };
+        let Some((h, pid)) = there(leaving, find) else { return false };
         let _ = AllowSetForegroundWindow(pid);
         PostMessageW(Some(h), SHOW, WPARAM(0), LPARAM(0)).is_ok()
     }
@@ -234,16 +251,17 @@ pub fn render(page: &str, file: &str) -> Result<()> {
     let (scale, size) = (1.5, (1040.0, 700.0));
     let mut s = state(Link::new(tx, 0), scale, look(&gfx).0);
     s.size = size;
-    (s.tab, s.graph) = match page {
+    let (tab, graph) = match page {
         "startup" => (Tab::Startup, 0),
         "services" => (Tab::Services, 0),
-        "processes" | "menu" | "priority" | "start" => (Tab::Processes, 0),
+        "processes" | "menu" | "priority" | "start" | "old" => (Tab::Processes, 0),
         "history" => (Tab::Past, 0),
         "users" => (Tab::Users, 0),
         "details" => (Tab::Details, 0),
         // `graph2` is the third one.
         p => (Tab::Performance, p.trim_start_matches("graph").parse().unwrap_or(0)),
     };
+    s.tab = tab;
     let mut net = None;
     open(&mut s);
     let looks = match s.tab {
@@ -257,11 +275,15 @@ pub fn render(page: &str, file: &str) -> Result<()> {
             std::thread::sleep(Duration::from_millis(if looks == 12 { 400 } else { 1000 }));
         }
         measure(&mut s, &mut net);
+        if i == 0 {
+            // Only now it is known which there are.
+            s.graph = graph.min(s.graphs() - 1);
+        }
         for m in rx.try_iter() {
             match m {
                 Msg::Programs(p) => s.programs.found(p),
                 Msg::Past(p) => told(&mut s, p),
-                Msg::Service(_) => {}
+                Msg::Service(_) | Msg::Old => {}
             }
         }
         if s.tab == Tab::Past && matches!(s.story, Story::Unasked | Story::Failed(_)) {
@@ -272,6 +294,7 @@ pub fn render(page: &str, file: &str) -> Result<()> {
     if s.tab == Tab::Users {
         s.unfolded.extend(s.people.iter().map(|p| State::fold_of(p.session)));
     }
+    s.old = page == "old";
     if page == "start" {
         s.start = Some(Start { text: "notepad".into(), admin: true });
     }
@@ -317,6 +340,7 @@ fn state(link: Link, scale: f32, pal: Palette) -> State {
     }
     State {
         admin,
+        old: false,
         tab: Tab::Processes,
         programs: Programs::new(link.clone(), (ICON * scale).ceil() as i32),
         procs: Procs::new(admin),
@@ -407,8 +431,13 @@ fn list_services(s: &mut State) -> bool {
 /// Once a second, while the window can be seen. Only what the page shows is measured; the few numbers for the
 /// whole computer always, so that the graphs have no gaps. True when the page has to be painted again.
 fn measure(s: &mut State, net: &mut Option<Net>) -> bool {
+    let shown = s.devices().get(s.graph).copied();
     s.perf.sample();
     s.gpu.sample();
+    if let Some(d) = shown {
+        // One that is gone leaves the first graph.
+        s.graph = s.devices().iter().position(|e| *e == d).unwrap_or(0);
+    }
     let born = |s: &State| if let Some(Pick::Process(p)) = s.pick { s.procs.all.get(&p).map(|p| p.born) } else { None };
     let was = born(s);
     if !matches!(s.tab, Tab::Processes | Tab::Users) {
@@ -533,6 +562,12 @@ impl App {
             let mut a = App { win: id(win), _target: target, base, page, gfx, scale, link, rx, s, net: None, spots: vec![], dirty: true, awake: false, wheel: 0.0 };
             a.restyle();
             open(&mut a.s);
+            let link = a.link.clone();
+            util::thread("old", move || {
+                if instead::old() {
+                    link.send(Msg::Old);
+                }
+            });
             a.resize();
             Ok(a)
         }
@@ -715,10 +750,11 @@ impl App {
                             told(&mut self.s, p);
                             self.s.arrange();
                         }
+                        Msg::Old => self.s.old = true,
                         Msg::Service(r) => {
                             self.s.busy = false;
-                            if let Err(e) = r {
-                                self.say(&e);
+                            if let Some(t) = r {
+                                self.say(&t);
                             }
                             list_services(&mut self.s);
                             self.s.arrange();
@@ -942,11 +978,15 @@ impl App {
         let (name, title, link) = (x.name.clone(), x.title.clone(), self.link.clone());
         self.s.busy = true;
         util::thread("service", move || {
-            let r = services::act(&name, d).map_err(|e| {
-                let why = if e.code() == E_ACCESSDENIED { "Windows erlaubt das nicht.".into() } else { e.message() };
-                format!("„{title}“: {}", why.trim())
-            });
-            link.send(Msg::Service(r));
+            let said = match services::act(&name, d) {
+                Ok(true) => None,
+                Ok(false) => Some(format!("„{title}“ ist gestartet und hat sich gleich wieder beendet.")),
+                Err(e) => {
+                    let why = if e.code() == E_ACCESSDENIED { "Windows erlaubt das nicht.".into() } else { e.message() };
+                    Some(format!("„{title}“: {}", why.trim()))
+                }
+            };
+            link.send(Msg::Service(said));
         });
     }
     /// Choose the next row that can be chosen, and bring it into view.
@@ -1018,6 +1058,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::model::Kind;
+    use crate::perf::Drive;
     use std::process::{Child, Command, Stdio};
     use windows::Win32::System::Threading::IDLE_PRIORITY_CLASS;
     /// A process of our own that may be ended.
@@ -1152,6 +1193,44 @@ mod tests {
         a.spots = vec![(rect(0.0, 0.0, 99.0, 99.0), Act::Pick(Pick::Service(i)))];
         a.event(Ev::Menu(9, 9));
         assert!(a.s.pick == Some(Pick::Service(i)) && a.s.menu.is_none());
+    }
+    #[test]
+    fn the_graph_stays_with_its_device() {
+        let mut s = page(Tab::Performance);
+        let real = s.perf.drives[0].number;
+        // One more drive, until `measure` looks which there are.
+        let pulled = |s: &mut State| {
+            s.perf = Perf::new();
+            s.perf.drives = vec![Drive::default(), Drive::default()];
+            (s.perf.drives[0].number, s.perf.drives[1].number) = (999, real);
+        };
+        pulled(&mut s);
+        s.graph = 3;
+        measure(&mut s, &mut None);
+        assert_eq!((s.graph, s.perf.drives[0].number), (2, real));
+        // That one itself.
+        pulled(&mut s);
+        s.graph = 2;
+        measure(&mut s, &mut None);
+        assert_eq!(s.graph, 0);
+        // What is not a device moves nowhere.
+        s.graph = 1;
+        measure(&mut s, &mut None);
+        assert_eq!(s.graph, 1);
+    }
+    #[test]
+    fn a_window_that_closes_is_not_called() {
+        let mut left = 3;
+        // The old one is there for a moment, then nobody is.
+        let old = || {
+            left -= 1;
+            (left > 0).then_some(((), 7))
+        };
+        assert_eq!(there(Some(7), old), None);
+        assert_eq!(left, 0);
+        // That of somebody else counts at once.
+        assert_eq!(there(Some(7), || Some(((), 8))), Some(((), 8)));
+        assert_eq!(there(None, || Some(((), 7))), Some(((), 7)));
     }
     #[test]
     fn names_of_services_go_with_their_process() {
