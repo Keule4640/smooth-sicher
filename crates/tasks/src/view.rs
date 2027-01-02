@@ -197,10 +197,10 @@ impl State {
     pub fn most_scroll(&self) -> f32 {
         (self.rows.len() as f32 * ROW - self.list().h).max(0.0)
     }
-    /// The processes meant by what is chosen.
+    /// The processes meant by what is chosen; of a program those its row shows.
     pub fn picked(&self) -> Vec<u32> {
         match self.pick {
-            Some(Pick::Program(n)) => self.procs.all.iter().filter(|p| p.1.program == n).map(|p| *p.0).collect(),
+            Some(Pick::Program(n)) => self.groups.iter().filter(|g| g.program == n).flat_map(|g| &g.pids).copied().filter(|p| self.procs.all.contains_key(p)).collect(),
             Some(Pick::Process(pid)) if self.procs.all.contains_key(&pid) => vec![pid],
             _ => vec![],
         }

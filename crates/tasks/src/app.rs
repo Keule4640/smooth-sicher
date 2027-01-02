@@ -1064,4 +1064,14 @@ mod tests {
             assert!(s.picked().is_empty());
         }
     }
+    #[test]
+    fn a_program_means_the_processes_its_row_shows() {
+        let (x, _y) = (Ping::new(), Ping::new());
+        let mut s = page(Tab::Processes);
+        s.pick = Some(Pick::Program(s.procs.all[&x.id()].program));
+        assert!(s.picked().len() > 1);
+        s.filter = x.id().to_string();
+        s.arrange();
+        assert_eq!((s.entries()[0].0, s.picked()), ("Task beenden", vec![x.id()]));
+    }
 }
