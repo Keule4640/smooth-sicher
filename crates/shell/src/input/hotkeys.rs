@@ -9,6 +9,16 @@ fn by_use(wins: &[wins::Win], recent: &[isize]) -> Vec<isize> {
     v.into_iter().map(|w| w.hwnd).collect()
 }
 
+/// Where choosing starts, so that one step leads to the window wanted. With the desktop in front, or another window that is not in
+/// the list, that is the first one and not the second.
+fn start(list: &[isize], front: isize, back: bool) -> usize {
+    if back || list.contains(&front) {
+        0
+    } else {
+        list.len().saturating_sub(1)
+    }
+}
+
 impl App {
     // Keys pressed anywhere, from the hook.
 
@@ -56,7 +66,7 @@ impl App {
                     self.windows();
                     self.switch_all = by_use(&self.st.wins, &self.recent);
                     self.st.switch = self.switch_all.clone();
-                    self.st.selected = 0;
+                    self.st.selected = start(&self.st.switch, self.st.active, back);
                     self.st.drafts.remove(&Field::Filter);
                     // A quick press switches at once, without showing anything.
                     self.after(Tick::Switcher, 90);
@@ -192,5 +202,15 @@ mod tests {
         assert_eq!(by_use(&all, &[2, 3]), [2, 3, 1, 4]);
         assert_eq!(by_use(&all, &[1, 2, 4]), [1, 2, 3, 4]);
         assert_eq!(by_use(&all, &[]), [1, 2, 3, 4], "nothing known: as Windows has them");
+    }
+    #[test]
+    fn from_the_desktop_it_leads_to_the_last_window() {
+        // What `choose` does.
+        let first = |list: &[isize], front, back| (start(list, front, back) as isize + if back { -1 } else { 1 }).rem_euclid(list.len() as isize);
+        assert_eq!([first(&[5, 6, 7], 5, false), first(&[5, 6, 7], 5, true)], [1, 2]);
+        // 9 is the desktop.
+        assert_eq!([first(&[5, 6, 7], 9, false), first(&[5, 6, 7], 9, true)], [0, 2]);
+        assert_eq!([first(&[5], 9, false), first(&[5], 5, false)], [0, 0]);
+        assert_eq!(start(&[], 9, false), 0);
     }
 }
