@@ -650,6 +650,12 @@ impl Config {
         }
         Config::parse(&t)
     }
+    /// The settings in a backup, or `None` if there is none or it is damaged. What is in use now would be lost for defaults.
+    pub fn restore(path: &Path) -> Option<Config> {
+        let t = crate::store::read(path)?;
+        let whole = t.parse::<toml::Table>().is_ok_and(|t| !t.is_empty());
+        whole.then(|| Config::parse(&t))
+    }
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         let text = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
         crate::store::write_atomic(path, text.as_bytes())
@@ -810,5 +816,19 @@ mod tests {
         assert_eq!(Command::parse(&c.text()), Some(c));
         // A quote that is never closed holds nothing together.
         assert_eq!(Command::parse("play = \"Steam, Discord").unwrap().run, ["Steam", "Discord"]);
+    }
+    #[test]
+    fn a_damaged_backup_is_no_backup() {
+        let p = std::env::temp_dir().join(format!("smooth-backup-{}.toml", std::process::id()));
+        assert_eq!(Config::restore(&p), None, "not there");
+        for bad in ["", " \n", "# nothing\n", "\0\0\0\0", "[look\ntint = 0.5"] {
+            std::fs::write(&p, bad).unwrap();
+            assert_eq!(Config::restore(&p), None, "{bad:?}");
+        }
+        let mut c = Config::default();
+        c.look.tint = 0.5;
+        c.save(&p).unwrap();
+        assert_eq!(Config::restore(&p), Some(c));
+        let _ = std::fs::remove_file(p);
     }
 }
