@@ -22,7 +22,7 @@ use smooth_compose::{Align, Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Pai
 use smooth_core::color::{readable, rgb, Color, Palette};
 use smooth_core::config::{Config, Theme};
 use smooth_core::player::{self, Cue, Misses, Queue, Repeat};
-use smooth_core::player_extra::{self as extra, End, Range, Shelf};
+use smooth_core::player_extra::{self as extra, End, Range, Shelf, Whereabouts};
 use smooth_core::player_sound::{self as sound, Sound};
 use smooth_core::{rect, store, Rect};
 use smooth_platform::clipboard;

@@ -308,6 +308,8 @@ impl App {
                 self.touch_up(&[Part::Stage]);
                 self.tell("Diese Datei gibt es nicht mehr");
             }
+            // Perhaps only until the drive is connected again: the place in the film is kept.
+            Msg::Away => self.tell("Laufwerk oder Ordner ist gerade nicht erreichbar"),
             Msg::Folder(videos, p) => {
                 *(if videos { &mut self.kept.videos } else { &mut self.kept.music }) = Some(p);
                 *(if videos { &mut self.videos } else { &mut self.music }) = None;
@@ -315,7 +317,7 @@ impl App {
                 self.find(videos);
                 self.list_rows();
             }
-            Msg::Binned(f, binned) if binned || !std::path::Path::new(&f).exists() => {
+            Msg::Binned(f, binned, left) if binned || left == Whereabouts::Gone => {
                 self.kept.shelf.forget(&f);
                 if self.kept.shelf.is_favourite(&f) {
                     self.kept.shelf.toggle(&f);
@@ -329,6 +331,7 @@ impl App {
                 self.tell(if binned { "Liegt jetzt im Papierkorb" } else { "Die Datei ist nicht mehr da" });
                 self.touch_up(&[Part::Stage]);
             }
+            Msg::Binned(.., Whereabouts::Unknown) => self.tell("Laufwerk oder Ordner ist gerade nicht erreichbar"),
             Msg::Binned(..) => self.tell("Ging nicht in den Papierkorb, die Datei ist noch da"),
             Msg::Opened(_) => {
                 if std::mem::take(&mut self.bare) {

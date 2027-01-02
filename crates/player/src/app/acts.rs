@@ -260,9 +260,10 @@ impl App {
                 if let Some(f) = self.kept.shelf.recent.get(n).map(|r| r.path.clone()) {
                     // A drive that is not there keeps one waiting.
                     let link = self.link.clone();
-                    util::thread("recent", move || match std::path::Path::new(&f).is_file() {
-                        true => engine::gather(&link, vec![f], false),
-                        false => link.send(Msg::Gone(f)),
+                    util::thread("recent", move || match extra::whereabouts(&f) {
+                        Whereabouts::There => engine::gather(&link, vec![f], false),
+                        Whereabouts::Gone => link.send(Msg::Gone(f)),
+                        Whereabouts::Unknown => link.send(Msg::Away),
                     });
                 }
             }
