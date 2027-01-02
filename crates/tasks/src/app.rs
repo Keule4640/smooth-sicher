@@ -459,6 +459,21 @@ fn measure(s: &mut State, net: &mut Option<Net>) -> bool {
     }
 }
 
+/// The row that is `by` rows away from the one that is chosen, or from outside of the list. Instead of a heading
+/// the next one in that direction, or the other way where there is none.
+fn target(rows: &[Row], from: Option<usize>, by: isize) -> Option<usize> {
+    let n = rows.len();
+    let from = from.map_or(if by > 0 { -1 } else { n as isize }, |i| i as isize);
+    let to = (from + by).clamp(0, (n as isize - 1).max(0)) as usize;
+    let ok = |i: &usize| !matches!(rows[*i], Row::Part(..));
+    let (up, down) = ((0..n.min(to + 1)).rev().find(ok), (to..n).find(ok));
+    if by > 0 {
+        down.or(up)
+    } else {
+        up.or(down)
+    }
+}
+
 struct App {
     win: isize,
     _target: DesktopWindowTarget,
@@ -931,19 +946,10 @@ impl App {
     }
     /// Choose the next row that can be chosen, and bring it into view.
     fn step(&mut self, by: isize) {
-        let n = self.s.rows.len() as isize;
-        let ok = |i: isize| (0..n).contains(&i) && !matches!(self.s.rows[i as usize], Row::Part(..));
-        let mut to = self.s.picked_row().map_or(if by > 0 { 0 } else { n - 1 }, |i| (i as isize + by).clamp(0, n - 1));
-        let way = by.signum();
-        while (0..n).contains(&to) && !ok(to) {
-            to += way;
-        }
-        if !ok(to) {
-            return;
-        }
+        let Some(to) = target(&self.s.rows, self.s.picked_row(), by) else { return };
         let (y, h) = (to as f32 * ROW, self.s.list().h);
         self.s.scroll = self.s.scroll.min(y).max(y + ROW - h).clamp(0.0, self.s.most_scroll());
-        let p = self.s.pick_of(self.s.rows[to as usize]);
+        let p = self.s.pick_of(self.s.rows[to]);
         self.choose(p);
     }
     fn key(&mut self, k: VIRTUAL_KEY) {
@@ -1006,6 +1012,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Kind;
     use std::process::{Child, Command, Stdio};
     use windows::Win32::System::Threading::IDLE_PRIORITY_CLASS;
     /// A process of our own that may be ended.
@@ -1114,5 +1121,17 @@ mod tests {
         a.eco();
         measure(&mut a.s, &mut None);
         assert!(!a.s.saves());
+    }
+    #[test]
+    fn keys_reach_the_first_and_the_last_row() {
+        let rows = [Row::Part(Kind::App, 2), Row::Group(0), Row::Group(1), Row::Part(Kind::Windows, 1), Row::Group(2)];
+        let n = rows.len() as isize;
+        let to = |from, by| target(&rows, from, by);
+        // Home and End, without a choice and with one.
+        assert_eq!([to(None, -n), to(None, n), to(Some(4), -n), to(Some(1), n)], [Some(1), Some(4), Some(1), Some(4)]);
+        // A page up and down, and single steps over a heading.
+        assert_eq!([to(Some(2), -9), to(Some(1), 2), to(Some(2), 1), to(Some(4), -1)], [Some(1), Some(4), Some(4), Some(2)]);
+        assert_eq!([to(None, 1), to(None, -1), to(Some(1), -1), to(Some(4), 1)], [Some(1), Some(4), Some(1), Some(4)]);
+        assert_eq!([target(&[], None, 1), target(&rows[..1], None, -1)], [None, None]);
     }
 }
