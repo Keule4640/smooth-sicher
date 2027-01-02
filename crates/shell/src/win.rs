@@ -133,7 +133,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => push(Ev::Press(me, Button::Left, x, y)),
             WM_RBUTTONDOWN => push(Ev::Press(me, Button::Right, x, y)),
-            WM_MBUTTONDOWN => push(Ev::Press(me, Button::Middle, x, y)),
+            WM_MBUTTONDOWN | WM_MBUTTONDBLCLK => push(Ev::Press(me, Button::Middle, x, y)),
             WM_LBUTTONUP => push(Ev::Release(me, Button::Left, x, y)),
             WM_RBUTTONUP => push(Ev::Release(me, Button::Right, x, y)),
             WM_MBUTTONUP => push(Ev::Release(me, Button::Middle, x, y)),
