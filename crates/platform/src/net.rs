@@ -217,6 +217,8 @@ impl Wlan {
             WlanSetProfile(self.handle, &self.interface, 0, &HSTRING::from(xml), None, replace, None, &mut why);
         };
         let name = match password {
+            // Without one it would be joined as an open network, and anybody can put up one with the same name.
+            Some("") => return false,
             Some(p) => {
                 save(profile(ssid, p, *sae && !self.takes_wpa2(ssid)), true);
                 ssid
@@ -271,7 +273,9 @@ fn profile(ssid: &str, password: &str, sae: bool) -> String {
         "<authEncryption><authentication>open</authentication><encryption>none</encryption><useOneX>false</useOneX></authEncryption>".to_string()
     } else {
         let how = if sae { "WPA3SAE" } else { "WPA2PSK" };
-        format!("<authEncryption><authentication>{how}</authentication><encryption>AES</encryption><useOneX>false</useOneX></authEncryption><sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>{}</keyMaterial></sharedKey>", esc(password))
+        // 64 hexadecimal digits are no password but the key itself. WPA3 knows nothing of the kind.
+        let kind = if !sae && password.len() == 64 && password.bytes().all(|b| b.is_ascii_hexdigit()) { "networkKey" } else { "passPhrase" };
+        format!("<authEncryption><authentication>{how}</authentication><encryption>AES</encryption><useOneX>false</useOneX></authEncryption><sharedKey><keyType>{kind}</keyType><protected>false</protected><keyMaterial>{}</keyMaterial></sharedKey>", esc(password))
     };
     // Anybody can put up an open network with the same name, so those are never joined unasked.
     let mode = if password.is_empty() { "manual" } else { "auto" };
@@ -465,6 +469,13 @@ mod tests {
         assert!(new.contains("<authentication>WPA3SAE</authentication><encryption>AES</encryption>") && new.contains("<keyMaterial>password</keyMaterial>"));
         assert_eq!(new.replace("WPA3SAE", "WPA2PSK"), super::profile("home", "password", false), "nothing else is different");
         assert!(super::profile("open", "", true).contains(">open<"));
+    }
+    #[test]
+    fn a_key_in_hexadecimal_is_no_password() {
+        let kind = |p: &str, sae| super::profile("home", p, sae).contains("<keyType>networkKey</keyType>");
+        let key = "0123456789abcdefABCDEF0123456789".repeat(2);
+        assert!(kind(&key, false) && !kind(&key, true));
+        assert!(!kind(&key[1..], false) && !kind(&key.replace('a', "g"), false) && !kind("password", false));
     }
     /// A name, and then the ciphers and ways to log in of a station.
     fn says(ciphers: &[u8], ways: &[u8]) -> Vec<u8> {
