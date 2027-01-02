@@ -337,6 +337,10 @@ impl State {
             Tab::Performance => {}
         }
         self.scroll = self.scroll.clamp(0.0, self.most_scroll());
+        // Nothing may happen to what cannot be seen.
+        if self.pick.is_some() && self.picked_row().is_none() {
+            (self.pick, self.menu) = (None, None);
+        }
     }
     /// How many graphs there are: processor, memory, drives, adapters, graphics cards.
     pub fn graphs(&self) -> usize {

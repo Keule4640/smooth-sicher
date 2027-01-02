@@ -988,3 +988,53 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::{Child, Command, Stdio};
+    /// A process of our own that may be ended.
+    struct Ping(Child);
+    impl Ping {
+        fn new() -> Ping {
+            Ping(Command::new("ping").args(["-n", "30", "127.0.0.1"]).stdout(Stdio::null()).spawn().unwrap())
+        }
+        fn id(&self) -> u32 {
+            self.0.id()
+        }
+    }
+    impl Drop for Ping {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    fn page(tab: Tab) -> State {
+        let mut s = state(Link::new(channel().0, 0), 1.0, Palette::new(true, rgb(BLUE), 0.72));
+        (s.admin, s.tab) = (false, tab);
+        measure(&mut s, &mut None);
+        s
+    }
+    #[test]
+    fn what_is_not_in_the_list_is_not_chosen() {
+        let (x, y) = (Ping::new(), Ping::new());
+        let mut s = page(Tab::Details);
+        s.pick = Some(Pick::Process(x.id()));
+        s.arrange();
+        assert_eq!(s.picked(), [x.id()]);
+        s.menu = Some(Menu { at: (0.0, 0.0), now: None, entries: s.entries() });
+        s.filter = y.id().to_string();
+        s.arrange();
+        assert!(s.pick.is_none() && s.picked().is_empty() && s.menu.is_none());
+        // Folded away with its program.
+        let mut s = page(Tab::Processes);
+        let n = s.procs.all[&x.id()].program;
+        s.unfolded.insert(n);
+        s.pick = Some(Pick::Process(x.id()));
+        s.arrange();
+        assert_eq!(s.picked(), [x.id()]);
+        s.unfolded.clear();
+        s.arrange();
+        assert!(s.picked().is_empty());
+    }
+}
