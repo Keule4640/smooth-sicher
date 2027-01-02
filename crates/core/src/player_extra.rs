@@ -365,6 +365,25 @@ pub fn whereabouts(path: &str) -> Whereabouts {
     }
 }
 
+/// What a second start does with its files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Handing {
+    Done,
+    Again,
+    /// Nobody takes them: a window of its own.
+    Alone,
+}
+/// `taken`: what the window of the first one said, `None` without a window. That one may be about to
+/// begin, to end, or be stuck; after `waited` somebody wants to see the film all the same.
+pub fn handing(taken: Option<bool>, waited: std::time::Duration) -> Handing {
+    match taken {
+        Some(true) => Handing::Done,
+        Some(false) if waited.as_secs() < 12 => Handing::Again,
+        None if waited.as_secs() < 3 => Handing::Again,
+        _ => Handing::Alone,
+    }
+}
+
 /// A quarter turn further. 0 to 3.
 pub fn rotate(turn: u32) -> u32 {
     (turn % 4 + 1) % 4
@@ -630,6 +649,14 @@ mod tests {
         // A whole folder that is missing looks the same as one on a drive that is.
         assert_eq!((there, gone, whereabouts(&file)), (Whereabouts::There, Whereabouts::Gone, Whereabouts::Unknown));
         assert_eq!((whereabouts("film-that-is-nowhere.mp4"), whereabouts("")), (Whereabouts::Unknown, Whereabouts::Unknown));
+    }
+    #[test]
+    fn files_are_never_lost() {
+        let after = |taken, ms| handing(taken, std::time::Duration::from_millis(ms));
+        assert_eq!((after(Some(true), 0), after(Some(true), 60_000)), (Handing::Done, Handing::Done));
+        // Busy or ending: once more, but not for ever.
+        assert_eq!((after(Some(false), 0), after(Some(false), 11_000), after(Some(false), 12_000)), (Handing::Again, Handing::Again, Handing::Alone));
+        assert_eq!((after(None, 0), after(None, 2900), after(None, 3000)), (Handing::Again, Handing::Again, Handing::Alone));
     }
     #[test]
     fn share_stays_in_bounds() {

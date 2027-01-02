@@ -1,6 +1,11 @@
 //! Beginning and ending a file, and how it sounds.
 use super::*;
 
+/// Files that were sent wait to be opened.
+fn sent() -> bool {
+    QUEUE.with_borrow(|q| q.iter().any(|e| matches!(e, Ev::Open(_))))
+}
+
 impl App {
     pub(super) fn at(&self) -> f64 {
         if self.drag == Some(Act::Seek) {
@@ -156,7 +161,7 @@ impl App {
             // Windows has its answer already, and may end us with the next message.
             hurry |= QUEUE.with_borrow(|q| q.iter().any(|e| matches!(e, Ev::Shutdown)));
             // A file that was sent is opened, even if there is nothing left to wait for.
-            if !hurry && QUEUE.with_borrow(|q| q.iter().any(|e| matches!(e, Ev::Open(_)))) {
+            if !hurry && sent() {
                 return false;
             }
             let bin = Duration::from_secs(if hurry { 2 } else { 5 });
@@ -189,7 +194,11 @@ impl App {
                 }
                 return;
             }
+        } else if !hurry && sent() {
+            // A file came in just now, and whoever sent it has been told that it is taken.
+            return;
         }
+        LEAVING.set(true);
         unsafe {
             let w = hwnd(self.win);
             let mut p = self.full.or(self.mini).unwrap_or_default();

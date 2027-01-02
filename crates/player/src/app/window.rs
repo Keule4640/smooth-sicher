@@ -63,7 +63,7 @@ pub(super) unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM)
             }
             WM_COPYDATA => {
                 let c = &*(l.0 as *const COPYDATASTRUCT);
-                if c.dwData == PATHS && c.cbData < 1 << 20 {
+                if c.dwData == PATHS && c.cbData < 1 << 20 && !LEAVING.get() {
                     let raw: &[u8] = if c.lpData.is_null() || c.cbData == 0 { &[] } else { std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize) };
                     let b: Vec<u16> = raw.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
                     push(Ev::Open(String::from_utf16_lossy(&b).lines().map(String::from).collect()));
