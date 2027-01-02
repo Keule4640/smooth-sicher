@@ -6,7 +6,7 @@ use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
-/// Handed to the new copy, so that it never asks again.
+/// Handed to the new copy, so that it never asks again. After it comes the number of the process that makes way for it.
 pub const LIMITED: &str = "--limited";
 
 fn token(access: TOKEN_ACCESS_MASK) -> Result<HANDLE> {
@@ -26,7 +26,7 @@ pub fn is() -> bool {
 /// Starts this program again as administrator; Windows asks the user. False when that was refused.
 pub fn restart() -> bool {
     let Ok(exe) = std::env::current_exe() else { return false };
-    let (exe, args) = (HSTRING::from(exe.as_os_str()), HSTRING::from(LIMITED));
+    let (exe, args) = (HSTRING::from(exe.as_os_str()), HSTRING::from(format!("{LIMITED} {}", std::process::id())));
     let mut i = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         // The caller ends right after this, and must not take the question along.

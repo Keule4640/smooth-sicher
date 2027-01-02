@@ -38,8 +38,10 @@ pub fn main(args: Vec<String>) {
         // `--render <page> out.png`: one page as a picture, without a window.
         "--render" => app::render(args.get(1).map_or("", |s| s), args.get(2).map_or("out.png", |s| s)),
         how => {
-            // An open window comes to the front, without Windows asking for permission again.
-            if app::call() {
+            // An open window comes to the front, without Windows asking for permission again. Not the one that has
+            // started us as administrator: it closes.
+            let leaving = args.get(1).filter(|_| how == admin::LIMITED).and_then(|p| p.parse().ok());
+            if app::call(leaving) {
                 return;
             }
             // `--limited` stops a second try: whoever said no to Windows still gets to see the processes.

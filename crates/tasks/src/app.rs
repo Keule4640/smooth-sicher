@@ -178,12 +178,27 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     }
 }
 
+/// Our window and its process, unless it is the one of `leaving`, which is about to close. For that one we wait.
+fn there<W>(leaving: Option<u32>, mut find: impl FnMut() -> Option<(W, u32)>) -> Option<(W, u32)> {
+    // A little more than 5 seconds; after that it will not close any more, or cannot.
+    for _ in 0..100 {
+        let found = find()?;
+        if Some(found.1) != leaving {
+            return Some(found);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    None
+}
 /// Is there a window already? Then it comes to the front.
-pub fn call() -> bool {
+pub fn call(leaving: Option<u32>) -> bool {
     unsafe {
-        let Ok(h) = FindWindowW(CLASS, None) else { return false };
-        let mut pid = 0;
-        GetWindowThreadProcessId(h, Some(&mut pid));
+        let find = || {
+            let (h, mut pid) = (FindWindowW(CLASS, None).ok()?, 0);
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            Some((h, pid))
+        };
+        let Some((h, pid)) = there(leaving, find) else { return false };
         let _ = AllowSetForegroundWindow(pid);
         PostMessageW(Some(h), SHOW, WPARAM(0), LPARAM(0)).is_ok()
     }
@@ -1191,6 +1206,20 @@ mod tests {
         s.graph = 1;
         measure(&mut s, &mut None);
         assert_eq!(s.graph, 1);
+    }
+    #[test]
+    fn a_window_that_closes_is_not_called() {
+        let mut left = 3;
+        // The old one is there for a moment, then nobody is.
+        let old = || {
+            left -= 1;
+            (left > 0).then_some(((), 7))
+        };
+        assert_eq!(there(Some(7), old), None);
+        assert_eq!(left, 0);
+        // That of somebody else counts at once.
+        assert_eq!(there(Some(7), || Some(((), 8))), Some(((), 8)));
+        assert_eq!(there(None, || Some(((), 7))), Some(((), 7)));
     }
     #[test]
     fn names_of_services_go_with_their_process() {
