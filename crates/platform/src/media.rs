@@ -293,7 +293,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
         let mut sequence = 0;
         loop {
             if cmd == Cmd::Sessions {
-                // Those that are still there stay as they are. A stale preview click must never control a replacement session.
+                // Windows mostly makes new objects for all of them, even if only one has changed. A stale preview click must never control a replacement session.
                 let mut old = std::mem::take(&mut transports);
                 transports = m
                     .GetSessions()
