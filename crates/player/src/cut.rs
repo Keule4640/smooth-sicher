@@ -268,6 +268,9 @@ struct Source {
     /// The picture as it is shown: upright and with square points. 0 without one.
     w: u32,
     h: u32,
+    /// How the file says it has to be held: differently at all, and on its side.
+    marked: bool,
+    lying: bool,
     fps: (u32, u32),
     /// Seconds, 0 when unknown.
     length: f64,
@@ -323,7 +326,9 @@ fn look(path: &str) -> Made<Source> {
         }
     }
     // Phones film lying down and write next to it how to hold the picture.
-    if shown.and_then(|v| v.Orientation().ok()).is_some_and(|o| o == VideoOrientation::Rotate90 || o == VideoOrientation::Rotate270) {
+    let held = shown.and_then(|v| v.Orientation().ok()).unwrap_or(VideoOrientation::Normal);
+    let lying = held == VideoOrientation::Rotate90 || held == VideoOrientation::Rotate270;
+    if lying {
         (w, h) = (h, w);
     }
     if w == 0 || h == 0 {
@@ -339,6 +344,8 @@ fn look(path: &str) -> Made<Source> {
     Ok(Source {
         w,
         h,
+        marked: held != VideoOrientation::Normal,
+        lying,
         fps,
         length,
         video: picture.map_or(String::new(), |v| kind(v.Subtype())),
@@ -397,7 +404,7 @@ fn profile(src: &Source, job: &Job, way: Way) -> Result<MediaEncodingProfile> {
         (What::Video, Way::Encode { plan, .. }) => {
             let p = MediaEncodingProfile::CreateMp4(VideoEncodingQuality::HD1080p)?;
             let v = VideoEncodingProperties::CreateH264()?;
-            let (w, h) = if sideways(job) { (plan.h, plan.w) } else { (plan.w, plan.h) };
+            let (w, h) = sums::sizes(plan.w, plan.h, job.turn, src.lying).0;
             v.SetWidth(w)?;
             v.SetHeight(h)?;
             v.SetBitrate(plan.video)?;
@@ -418,9 +425,6 @@ fn profile(src: &Source, job: &Job, way: Way) -> Result<MediaEncodingProfile> {
         }
     }
 }
-fn sideways(job: &Job) -> bool {
-    matches!(job.turn % 360, 90 | 270)
-}
 
 /// Writes one file. `from` and `to` in seconds; `None` where nothing is cut off.
 fn write(src: &Source, job: &Job, way: Way, cut: (Option<f64>, Option<f64>), out: &Path, stop: &AtomicBool, tell: &dyn Fn(Progress)) -> Made<()> {
@@ -437,17 +441,19 @@ fn write(src: &Source, job: &Job, way: Way, cut: (Option<f64>, Option<f64>), out
         t.SetTrimStopTime(span(s))?;
     }
     let p = profile(src, job, way)?;
+    let plan = if let Way::Encode { plan, .. } = way { Some(plan) } else { None };
     let turn = match job.turn % 360 {
         90 => MediaRotation::Clockwise90Degrees,
         180 => MediaRotation::Clockwise180Degrees,
         270 => MediaRotation::Clockwise270Degrees,
         _ => MediaRotation::None,
     };
-    if job.what == What::Video && turn != MediaRotation::None {
+    // Without the effect a film that is upside down would stay so, or come out lying.
+    if let Some(plan) = plan.filter(|_| job.what == What::Video && (turn != MediaRotation::None || src.marked)) {
         let e = VideoTransformEffectDefinition::new()?;
         e.SetRotation(turn)?;
-        let v = p.Video()?;
-        e.SetOutputSize(Size { Width: v.Width()? as f32, Height: v.Height()? as f32 })?;
+        let (w, h) = sums::sizes(plan.w, plan.h, job.turn, src.lying).1;
+        e.SetOutputSize(Size { Width: w as f32, Height: h as f32 })?;
         t.AddVideoEffectWithSettings(&e.ActivatableClassId()?, true, &e.Properties()?)?;
     }
     let ready = t.PrepareFileTranscodeAsync(&src.file, &to, &p)?;
@@ -458,9 +464,9 @@ fn write(src: &Source, job: &Job, way: Way, cut: (Option<f64>, Option<f64>), out
                 let _ = tx.send(r);
             })
         },
-        || {
-            let _ = ready.Cancel();
-        },
+        // Called off while it prepares, Windows often never says that it is done. That it is stopped
+        // counts as soon as it has got ready, which takes a moment only.
+        || {},
         || {},
     )?;
     if !ready.CanTranscode()? {

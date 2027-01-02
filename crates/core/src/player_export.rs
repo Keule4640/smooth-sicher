@@ -94,6 +94,14 @@ pub fn named(stem: &str, tag: &str, n: u32, ext: &str) -> String {
     }
 }
 
+/// What to ask Windows for, so that an upright picture of `w` by `h` comes out turned by `turn` degrees:
+/// the size for the encoder, and the one for the effect that turns. `lying` is a source that only says
+/// itself how it has to be held. Such a one the encoder turns on its own, and wants its size before that.
+pub fn sizes(w: u32, h: u32, turn: u32, lying: bool) -> ((u32, u32), (u32, u32)) {
+    let seen = if matches!(turn % 360, 90 | 270) { (h, w) } else { (w, h) };
+    (if lying { (seen.1, seen.0) } else { seen }, seen)
+}
+
 /// A picture of four bytes a point, turned clockwise by quarters.
 pub fn turned(w: u32, h: u32, from: &[u8], turn: u32) -> (u32, u32, Vec<u8>) {
     let (iw, ih) = (w as usize, h as usize);
@@ -172,6 +180,12 @@ mod tests {
     fn player_export_names() {
         assert_eq!((named("Clip", "geschnitten", 1, "mp4"), named("Clip", "geschnitten", 2, "mp4")), ("Clip (geschnitten).mp4".into(), "Clip (geschnitten 2).mp4".into()));
         assert!(named(&"ü".repeat(400), "x", 12, "mp4").chars().count() < 140);
+    }
+    #[test]
+    fn player_export_of_films_from_a_phone() {
+        let (up, flat) = ((720, 1280), (1280, 720));
+        assert_eq!([0, 90, 180, 270].map(|t| sizes(1280, 720, t, false)), [(flat, flat), (up, up), (flat, flat), (up, up)]);
+        assert_eq!([0, 90, 180, 270].map(|t| sizes(720, 1280, t, true)), [(flat, up), (up, flat), (flat, up), (up, flat)]);
     }
     #[test]
     fn player_export_turns() {
