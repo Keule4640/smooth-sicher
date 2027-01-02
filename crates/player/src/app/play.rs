@@ -153,14 +153,15 @@ impl App {
                 None | Some(Msg::Files(..) | Msg::Add(_) | Msg::Next | Msg::Previous) => {}
                 Some(m) => self.message(m),
             }
+            // Windows has its answer already, and may end us with the next message.
+            hurry |= QUEUE.with_borrow(|q| q.iter().any(|e| matches!(e, Ev::Shutdown)));
+            // A file that was sent is opened, even if there is nothing left to wait for.
+            if !hurry && QUEUE.with_borrow(|q| q.iter().any(|e| matches!(e, Ev::Open(_)))) {
+                return false;
+            }
             let bin = Duration::from_secs(if hurry { 2 } else { 5 });
             if !(self.work.is_some() && start.elapsed() < Duration::from_secs(16) || self.binning > 0 && start.elapsed() < bin) {
                 return true;
-            }
-            // Windows has its answer already, and may end us with the next message.
-            hurry |= QUEUE.with_borrow(|q| q.iter().any(|e| matches!(e, Ev::Shutdown)));
-            if !hurry && QUEUE.with_borrow(|q| q.iter().any(|e| matches!(e, Ev::Open(_)))) {
-                return false;
             }
             if none && !hurry {
                 unsafe { MsgWaitForMultipleObjects(None, false, 100, QS_ALLINPUT) };
