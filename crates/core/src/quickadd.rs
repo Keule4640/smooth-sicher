@@ -122,7 +122,8 @@ pub fn duration(text: &str) -> Option<i64> {
         return (1..=1440).contains(&m).then(|| m * 60);
     }
     if let Some((m, s)) = t.split_once(':') {
-        let v = m.trim().parse::<i64>().ok()?.checked_mul(60)?.checked_add(s.trim().parse().ok()?)?;
+        let part = |p: &str| p.trim().parse::<u32>().ok().map(i64::from);
+        let v = part(m)? * 60 + part(s)?;
         return (v > 0 && v <= DAY_MAX).then_some(v);
     }
     let (mut total, mut num) = (0i64, String::new());
@@ -228,5 +229,12 @@ mod tests {
             assert_eq!(p("Dentist on Mon", german), Some(("Dentist".into(), t.add(4))));
             assert_eq!(p("Dentysta w pt", german), Some(("Dentysta".into(), t.add(1))));
         }
+    }
+    #[test]
+    fn nothing_lasts_less_than_nothing() {
+        for bad in ["-1:90", "-0:30", "2:-30"] {
+            assert_eq!(duration(bad), None, "{bad}");
+        }
+        assert_eq!((duration("1:90"), duration("0:30"), duration("99999999999:1")), (Some(150), Some(30), None));
     }
 }
