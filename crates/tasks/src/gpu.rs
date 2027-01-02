@@ -21,7 +21,7 @@ struct Node {
     kind: DXGK_ENGINE_TYPE,
     /// How long it has worked, in units of 100 ns.
     was: i64,
-    /// It did something since the last look.
+    /// It did something since the processes were looked at.
     busy: bool,
 }
 pub struct Card {
@@ -120,7 +120,7 @@ impl Card {
         for (i, n) in self.nodes.iter_mut().enumerate() {
             let Some(now) = node_time(self.luid, i as u32) else { continue };
             let worked = now.wrapping_sub(std::mem::replace(&mut n.was, now)).max(0);
-            n.busy = worked > 0;
+            n.busy |= worked > 0;
             let share = (worked as f64 / ticks).min(1.0) as f32;
             load = load.max(share);
             if let Some(e) = ENGINES.iter().position(|e| e.0 == n.kind) {
@@ -224,6 +224,7 @@ impl Gpu {
             }
             self.users.insert(pid, u);
         }
+        self.cards.iter_mut().flat_map(|c| &mut c.nodes).for_each(|n| n.busy = false);
     }
 }
 
@@ -241,5 +242,15 @@ mod tests {
             println!("{} {} load {} memory {:?} {:?} heat {:?} engines {:?}", c.name, c.driver, c.load.last(), c.dedicated, c.shared, c.heat(), c.nodes.iter().map(|n| n.kind.0).collect::<Vec<_>>());
             assert!((0.0..=1.0).contains(&c.load.last()) && c.dedicated.0 <= c.dedicated.1.max(1 << 30) && !c.nodes.is_empty());
         }
+    }
+    #[test]
+    fn work_is_remembered_until_the_processes_are_looked_at() {
+        let mut g = Gpu::new();
+        g.cards.iter_mut().flat_map(|c| &mut c.nodes).for_each(|n| n.busy = true);
+        // Some engine rests here.
+        (0..2).for_each(|_| g.cards.iter_mut().for_each(|c| c.sample(1e7)));
+        assert!(g.cards.iter().flat_map(|c| &c.nodes).all(|n| n.busy));
+        g.share(&mut HashMap::new());
+        assert!(!g.cards.iter().flat_map(|c| &c.nodes).any(|n| n.busy));
     }
 }

@@ -409,6 +409,8 @@ fn list_services(s: &mut State) -> bool {
 fn measure(s: &mut State, net: &mut Option<Net>) -> bool {
     s.perf.sample();
     s.gpu.sample();
+    let born = |s: &State| if let Some(Pick::Process(p)) = s.pick { s.procs.all.get(&p).map(|p| p.born) } else { None };
+    let was = born(s);
     if !matches!(s.tab, Tab::Processes | Tab::Users) {
         *net = None;
     }
@@ -419,6 +421,11 @@ fn measure(s: &mut State, net: &mut Option<Net>) -> bool {
             }
             let bytes = net.as_ref().map(Net::take).unwrap_or_default();
             s.procs.sample(&mut s.programs, &bytes);
+            // The number has a new owner, whom nobody has chosen.
+            if born(s) != was {
+                (s.pick, s.menu) = (None, None);
+            }
+            s.hosts.retain(|p, _| s.procs.all.contains_key(p));
             s.gpu.share(&mut s.procs.all);
             if s.tab == Tab::Users {
                 s.people = sessions::list().into_iter().map(|p| Person { session: p.id, name: p.name, active: p.active, sum: Default::default(), pids: vec![] }).collect();
@@ -435,6 +442,9 @@ fn measure(s: &mut State, net: &mut Option<Net>) -> bool {
         }
         Tab::Details => {
             s.procs.sample(&mut s.programs, &HashMap::new());
+            if born(s) != was {
+                (s.pick, s.menu) = (None, None);
+            }
             s.procs.name_users();
             s.arrange();
             true
@@ -447,6 +457,21 @@ fn measure(s: &mut State, net: &mut Option<Net>) -> bool {
             }
             new
         }
+    }
+}
+
+/// The row that is `by` rows away from the one that is chosen, or from outside of the list. Instead of a heading
+/// the next one in that direction, or the other way where there is none.
+fn target(rows: &[Row], from: Option<usize>, by: isize) -> Option<usize> {
+    let n = rows.len();
+    let from = from.map_or(if by > 0 { -1 } else { n as isize }, |i| i as isize);
+    let to = (from + by).clamp(0, (n as isize - 1).max(0)) as usize;
+    let ok = |i: &usize| !matches!(rows[*i], Row::Part(..));
+    let (up, down) = ((0..n.min(to + 1)).rev().find(ok), (to..n).find(ok));
+    if by > 0 {
+        down.or(up)
+    } else {
+        up.or(down)
     }
 }
 
@@ -633,7 +658,7 @@ impl App {
                 if let Some(p) = row {
                     self.s.pick = Some(p);
                     let entries = self.s.entries();
-                    if !entries.is_empty() && !self.s.busy {
+                    if !entries.is_empty() && !(self.s.busy && matches!(p, Pick::Service(_))) {
                         self.s.menu = Some(Menu { at: (fx, fy), now: None, entries });
                     }
                 }
@@ -719,7 +744,8 @@ impl App {
         self.say(&format!("{what} {why}"));
     }
     fn choose(&mut self, p: Option<Pick>) {
-        self.s.pick = p;
+        // A menu belongs to what was chosen before.
+        (self.s.pick, self.s.menu) = (p, None);
         self.dirty = true;
     }
     fn filtered(&mut self) {
@@ -842,6 +868,10 @@ impl App {
             return self.say("Wichtige Teile von Windows dürfen nicht langsamer laufen.");
         }
         self.change("Der Effizienzmodus ließ sich nicht umschalten.", |p, born| procs::set_eco(p, born, on));
+        // The priority may be the same as before.
+        for p in self.s.picked() {
+            self.s.procs.all.entry(p).and_modify(|p| p.switched = true);
+        }
     }
     fn leave(&mut self, off: bool) {
         let Some(Pick::Person(id)) = self.s.pick else { return };
@@ -891,7 +921,7 @@ impl App {
         }
         let mut wrong = None;
         for p in &pids {
-            let Some(b) = born.get(p) else { continue };
+            let Some(b) = born.get(p).filter(|_| *p != me) else { continue };
             // One that ended by itself in the meantime is no failure.
             if let Err(e) = procs::end(*p, *b).or_else(|e| if e.code() == ERROR_INVALID_PARAMETER.to_hresult() { Ok(()) } else { Err(e) }) {
                 wrong = Some(e);
@@ -901,6 +931,10 @@ impl App {
             self.failed("Das ließ sich nicht beenden.", &e);
         }
         push(Ev::Tick);
+        // Closed properly, or the session with the network would go on without us.
+        if born.contains_key(&me) {
+            push(Ev::Close);
+        }
     }
     fn service(&mut self, d: Do) {
         let Some(Pick::Service(i)) = self.s.pick else { return };
@@ -917,19 +951,10 @@ impl App {
     }
     /// Choose the next row that can be chosen, and bring it into view.
     fn step(&mut self, by: isize) {
-        let n = self.s.rows.len() as isize;
-        let ok = |i: isize| (0..n).contains(&i) && !matches!(self.s.rows[i as usize], Row::Part(..));
-        let mut to = self.s.picked_row().map_or(if by > 0 { 0 } else { n - 1 }, |i| (i as isize + by).clamp(0, n - 1));
-        let way = by.signum();
-        while (0..n).contains(&to) && !ok(to) {
-            to += way;
-        }
-        if !ok(to) {
-            return;
-        }
+        let Some(to) = target(&self.s.rows, self.s.picked_row(), by) else { return };
         let (y, h) = (to as f32 * ROW, self.s.list().h);
         self.s.scroll = self.s.scroll.min(y).max(y + ROW - h).clamp(0.0, self.s.most_scroll());
-        let p = self.s.pick_of(self.s.rows[to as usize]);
+        let p = self.s.pick_of(self.s.rows[to]);
         self.choose(p);
     }
     fn key(&mut self, k: VIRTUAL_KEY) {
@@ -986,5 +1011,161 @@ impl App {
             VK_DELETE if !self.s.picked().is_empty() => self.act(Act::End),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Kind;
+    use std::process::{Child, Command, Stdio};
+    use windows::Win32::System::Threading::IDLE_PRIORITY_CLASS;
+    /// A process of our own that may be ended.
+    struct Ping(Child);
+    impl Ping {
+        fn new() -> Ping {
+            Ping(Command::new("ping").args(["-n", "30", "127.0.0.1"]).stdout(Stdio::null()).spawn().unwrap())
+        }
+        fn id(&self) -> u32 {
+            self.0.id()
+        }
+    }
+    impl Drop for Ping {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    fn page(tab: Tab) -> State {
+        let mut s = state(Link::new(channel().0, 0), 1.0, Palette::new(true, rgb(BLUE), 0.72));
+        (s.admin, s.tab) = (false, tab);
+        measure(&mut s, &mut None);
+        s
+    }
+    #[test]
+    fn what_is_not_in_the_list_is_not_chosen() {
+        let (x, y) = (Ping::new(), Ping::new());
+        let mut s = page(Tab::Details);
+        s.pick = Some(Pick::Process(x.id()));
+        s.arrange();
+        assert_eq!(s.picked(), [x.id()]);
+        s.menu = Some(Menu { at: (0.0, 0.0), now: None, entries: s.entries() });
+        s.filter = y.id().to_string();
+        s.arrange();
+        assert!(s.pick.is_none() && s.picked().is_empty() && s.menu.is_none());
+        // Folded away with its program.
+        let mut s = page(Tab::Processes);
+        let n = s.procs.all[&x.id()].program;
+        s.unfolded.insert(n);
+        s.pick = Some(Pick::Process(x.id()));
+        s.arrange();
+        assert_eq!(s.picked(), [x.id()]);
+        s.unfolded.clear();
+        s.arrange();
+        assert!(s.picked().is_empty());
+    }
+    #[test]
+    fn a_used_number_is_not_chosen() {
+        let x = Ping::new();
+        for tab in [Tab::Details, Tab::Processes] {
+            let mut s = page(tab);
+            s.unfolded.extend(s.groups.iter().map(|g| g.program));
+            // Two of them, so that there is a row for each.
+            let _y = Ping::new();
+            measure(&mut s, &mut None);
+            s.pick = Some(Pick::Process(x.id()));
+            measure(&mut s, &mut None);
+            assert_eq!(s.picked(), [x.id()]);
+            // Until now somebody else had the number.
+            s.procs.all.get_mut(&x.id()).unwrap().born -= 1;
+            measure(&mut s, &mut None);
+            assert!(s.picked().is_empty());
+        }
+    }
+    #[test]
+    fn a_program_means_the_processes_its_row_shows() {
+        let (x, _y) = (Ping::new(), Ping::new());
+        let mut s = page(Tab::Processes);
+        s.pick = Some(Pick::Program(s.procs.all[&x.id()].program));
+        assert!(s.picked().len() > 1);
+        s.filter = x.id().to_string();
+        s.arrange();
+        assert_eq!((s.entries()[0].0, s.picked()), ("Task beenden", vec![x.id()]));
+    }
+    /// With its window, which is never shown. None where Windows cannot draw one.
+    fn app(tab: Tab) -> Option<App> {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        std::mem::forget(queue().ok()?);
+        ONCE.call_once(|| unsafe {
+            let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: GetModuleHandleW(None).unwrap().into(), lpszClassName: CLASS, ..Default::default() };
+            assert!(RegisterClassW(&wc) != 0);
+        });
+        let mut a = App::new().ok()?;
+        a.s = page(tab);
+        Some(a)
+    }
+    #[test]
+    fn a_menu_closes_when_something_else_is_chosen() {
+        let Some(mut a) = app(Tab::Details) else { return };
+        a.s.pick = a.s.pick_of(a.s.rows[1]);
+        a.s.menu = Some(Menu { at: (0.0, 0.0), now: None, entries: a.s.entries() });
+        a.key(VK_DOWN);
+        assert!(a.s.picked_row() == Some(2) && a.s.menu.is_none());
+    }
+    #[test]
+    fn efficiency_mode_shows_at_low_priority_too() {
+        let x = Ping::new();
+        let Some(mut a) = app(Tab::Details) else { return };
+        a.choose(Some(Pick::Process(x.id())));
+        procs::set_priority(x.id(), a.s.procs.all[&x.id()].born, IDLE_PRIORITY_CLASS).unwrap();
+        measure(&mut a.s, &mut None);
+        assert!(!a.s.saves());
+        a.eco();
+        measure(&mut a.s, &mut None);
+        assert!(a.s.saves());
+        a.eco();
+        measure(&mut a.s, &mut None);
+        assert!(!a.s.saves());
+    }
+    #[test]
+    fn keys_reach_the_first_and_the_last_row() {
+        let rows = [Row::Part(Kind::App, 2), Row::Group(0), Row::Group(1), Row::Part(Kind::Windows, 1), Row::Group(2)];
+        let n = rows.len() as isize;
+        let to = |from, by| target(&rows, from, by);
+        // Home and End, without a choice and with one.
+        assert_eq!([to(None, -n), to(None, n), to(Some(4), -n), to(Some(1), n)], [Some(1), Some(4), Some(1), Some(4)]);
+        // A page up and down, and single steps over a heading.
+        assert_eq!([to(Some(2), -9), to(Some(1), 2), to(Some(2), 1), to(Some(4), -1)], [Some(1), Some(4), Some(4), Some(2)]);
+        assert_eq!([to(None, 1), to(None, -1), to(Some(1), -1), to(Some(4), 1)], [Some(1), Some(4), Some(1), Some(4)]);
+        assert_eq!([target(&[], None, 1), target(&rows[..1], None, -1)], [None, None]);
+    }
+    #[test]
+    fn a_service_on_its_way_blocks_only_menus_of_services() {
+        let Some(mut a) = app(Tab::Details) else { return };
+        a.s.busy = true;
+        let p = a.s.pick_of(a.s.rows[1]).unwrap();
+        a.spots = vec![(rect(0.0, 0.0, 99.0, 99.0), Act::Pick(p))];
+        a.event(Ev::Menu(9, 9));
+        assert!(a.s.pick == Some(p) && a.s.menu.is_some());
+        a.s.services = services::list();
+        let i = a.s.services.iter().position(|x| x.state == services::State::Stopped).unwrap();
+        a.spots = vec![(rect(0.0, 0.0, 99.0, 99.0), Act::Pick(Pick::Service(i)))];
+        a.event(Ev::Menu(9, 9));
+        assert!(a.s.pick == Some(Pick::Service(i)) && a.s.menu.is_none());
+    }
+    #[test]
+    fn names_of_services_go_with_their_process() {
+        let mut s = page(Tab::Processes);
+        // No process has an odd number.
+        s.hosts = [(std::process::id(), "a".to_string()), (7, "b".to_string())].into();
+        measure(&mut s, &mut None);
+        assert_eq!(s.hosts.into_keys().collect::<Vec<_>>(), [std::process::id()]);
+    }
+    #[test]
+    fn our_own_process_closes_its_window() {
+        let Some(mut a) = app(Tab::Details) else { return };
+        // Were it ended like any other, this test would not get any further.
+        a.end(vec![std::process::id()]);
+        assert!(QUEUE.with_borrow(|q| matches!(q.back(), Some(Ev::Close))));
     }
 }
