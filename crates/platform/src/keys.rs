@@ -154,8 +154,9 @@ impl Machine {
                         (self.win, self.used, self.kept) = (true, false, false);
                     }
                 } else {
-                    self.win = false;
-                    if !self.used && (on.win || self.kept) {
+                    // Pressed where we could not see it, Win+E in a window of an administrator for example: not for us.
+                    let ours = std::mem::take(&mut self.win);
+                    if ours && !self.used && (on.win || self.kept) {
                         out.mask = true;
                         if !self.kept {
                             out.key = Some(Key::Win);
@@ -491,6 +492,18 @@ mod tests {
         heard(&mut m, &[], (LWIN, true));
         assert_eq!(heard(&mut m, &[LWIN], (0x33, true)), Verdict { swallow: true, mask: false, key: Some(Key::App(2, false)) });
         assert!(heard(&mut m, &[LWIN], (0x33, false)).swallow);
+    }
+    #[test]
+    fn a_windows_key_pressed_elsewhere_opens_nothing() {
+        // Win+E in a window of an administrator: the new window is an ordinary one, and there only the release is seen.
+        let mut m = Machine::default();
+        assert_eq!(heard(&mut m, &[LWIN], (LWIN, false)), Verdict::default());
+        // With both of them down it opens once, and is not closed again by the second.
+        let v = run(&mut m, &ALL, &[(LWIN, true), (VK_RWIN.0, true), (LWIN, false), (VK_RWIN.0, false)]);
+        assert_eq!(v.iter().filter(|v| v.key == Some(Key::Win)).count(), 1);
+        // And pressed here it works as ever.
+        heard(&mut m, &[], (LWIN, true));
+        assert_eq!(heard(&mut m, &[LWIN], (LWIN, false)).key, Some(Key::Win));
     }
     #[test]
     fn no_key_stays_down_after_a_window_of_an_administrator() {
