@@ -5,11 +5,12 @@ pub fn eval(src: &str) -> Option<f64> {
     if !s.chars().any(|c| c.is_ascii_digit()) && !s.contains("pi") {
         return None;
     }
-    // A bare number is not a calculation.
+    let s: String = s.split_whitespace().collect();
+    // A bare number is not a calculation, nor is that of a telephone.
     if s.parse::<f64>().is_ok() {
         return None;
     }
-    let mut p = P { c: s.chars().filter(|c| !c.is_whitespace()).collect(), i: 0, depth: 0 };
+    let mut p = P { c: s.chars().collect(), i: 0, depth: 0 };
     let v = p.sum()?;
     (p.i == p.c.len() && v.is_finite()).then_some(v)
 }
@@ -158,5 +159,12 @@ mod tests {
         ok("2^3^2", "512");
         ok("1-0.9-0.1", "0");
         ok("-sin(pi)", "0");
+    }
+    #[test]
+    fn a_number_in_groups_is_no_calculation() {
+        for bad in ["1 2", "+48 123 456 789", "2 000", "- 5"] {
+            assert_eq!(eval(bad), None, "{bad}");
+        }
+        assert_eq!(eval("2 000 * 3").map(show).as_deref(), Some("6000"));
     }
 }

@@ -223,6 +223,12 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usiz
     })
 }
 
+/// Whose turn it is after the one at `at`: the next with another name.
+fn other(names: &[String], at: usize) -> String {
+    let now = &names[at];
+    names[at..].iter().chain(&names[..at]).find(|n| *n != now).unwrap_or(now).clone()
+}
+
 pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     let own = tx.clone();
@@ -273,8 +279,9 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             }
             let name = |s: &Session| s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default();
             if cmd == Cmd::Other && all.len() > 1 {
-                let at = watch.as_ref().and_then(|w| all.iter().position(|s| name(s) == name(&w.session))).unwrap_or(0);
-                picked = Some(name(&all[(at + 1) % all.len()]));
+                let names: Vec<String> = all.iter().map(name).collect();
+                let at = watch.as_ref().and_then(|w| names.iter().position(|n| *n == name(&w.session))).unwrap_or(0);
+                picked = Some(other(&names, at));
             }
             if matches!(cmd, Cmd::Sessions | Cmd::Other) || watch.is_none() {
                 let chosen = picked.as_ref().and_then(|p| all.iter().find(|s| name(s) == *p).cloned()).or_else(|| m.GetCurrentSession().ok());
@@ -327,4 +334,18 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
         }
     });
     tx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn every_program_gets_its_turn() {
+        let next = |all: &[&str], at| other(&all.iter().map(|n| n.to_string()).collect::<Vec<_>>(), at);
+        // One program may have two.
+        assert_eq!((next(&["a", "a", "b"], 0), next(&["a", "a", "b"], 2)), ("b".into(), "a".into()));
+        assert_eq!((next(&["a", "b"], 0), next(&["a", "b"], 1)), ("b".into(), "a".into()));
+        assert_eq!((next(&["a", "b", "c"], 1), next(&["a", "b", "c"], 2)), ("c".into(), "a".into()));
+        assert_eq!(next(&["a", "a"], 0), "a");
+    }
 }

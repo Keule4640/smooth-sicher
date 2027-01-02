@@ -10,14 +10,27 @@ pub struct Entry {
 }
 
 const DAYS: [&[&str]; 7] = [
-    &["monday", "mon", "poniedziałek", "poniedzialek", "pon", "montag", "mo"],
-    &["tuesday", "tue", "wtorek", "wt", "dienstag", "di"],
-    &["wednesday", "wed", "środa", "środę", "sroda", "srode", "śr", "mittwoch", "mi"],
-    &["thursday", "thu", "czwartek", "czw", "donnerstag", "do"],
-    &["friday", "fri", "piątek", "piatek", "pt", "freitag", "fr"],
-    &["saturday", "sat", "sobota", "sobotę", "sobote", "sob", "samstag", "sa"],
-    &["sunday", "sun", "niedziela", "niedzielę", "niedziele", "nd", "sonntag", "so"],
+    &["monday", "mon", "poniedziałek", "poniedzialek", "pon", "montag"],
+    &["tuesday", "tue", "wtorek", "wt", "dienstag"],
+    &["wednesday", "wed", "środa", "środę", "sroda", "srode", "śr", "mittwoch"],
+    &["thursday", "thu", "czwartek", "czw", "donnerstag"],
+    &["friday", "fri", "piątek", "piatek", "pt", "freitag"],
+    &["saturday", "sat", "sobota", "sobotę", "sobote", "sob", "samstag"],
+    &["sunday", "sun", "niedziela", "niedzielę", "niedziele", "nd", "sonntag"],
 ];
+
+/// The short names of the days in German, from Monday. In other languages some of them are ordinary words: "do homework".
+const SHORT_DE: [&str; 7] = ["mo", "di", "mi", "do", "fr", "sa", "so"];
+
+/// `Samstag` or `24.12.`, after which an "am" before it means "on" and not the morning.
+fn german_day(tok: &str, german: bool) -> bool {
+    let t = tok.trim_matches([',', ';']).to_lowercase();
+    let number = |n: Option<&str>| n.is_some_and(|n| matches!(n.len(), 1 | 2) && n.bytes().all(|b| b.is_ascii_digit()));
+    let mut parts = t.split('.');
+    ["montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag", "sonntag"].contains(&t.as_str())
+        || german && SHORT_DE.contains(&t.as_str())
+        || number(parts.next()) && number(parts.next()) && parts.next().is_some()
+}
 
 fn time(tok: &str) -> Option<i64> {
     let t = tok.to_lowercase();
@@ -43,6 +56,9 @@ fn time(tok: &str) -> Option<i64> {
 }
 
 pub fn parse(text: &str, today: Date) -> Option<Entry> {
+    read(text, today, crate::i18n::german())
+}
+fn read(text: &str, today: Date, german: bool) -> Option<Entry> {
     let mut day = today;
     let mut minutes = None;
     let mut words: Vec<&str> = Vec::new();
@@ -54,7 +70,7 @@ pub fn parse(text: &str, today: Date) -> Option<Entry> {
         i += 1;
         if minutes.is_none() {
             // "3 pm"
-            if let Some(next) = toks.get(i).map(|t| t.to_lowercase()).filter(|t| t == "pm" || t == "am") {
+            if let Some(next) = toks.get(i).map(|t| t.to_lowercase()).filter(|t| t == "pm" || t == "am" && !toks.get(i + 1).is_some_and(|d| german_day(d, german))) {
                 if let Some(m) = time(&format!("{low}{next}")) {
                     minutes = Some(m);
                     i += 1;
@@ -76,7 +92,7 @@ pub fn parse(text: &str, today: Date) -> Option<Entry> {
                 "today" | "heute" | "dzisiaj" | "dziś" | "dzis" => Some(today),
                 "tomorrow" | "morgen" | "jutro" => Some(today.add(1)),
                 "pojutrze" | "übermorgen" | "uebermorgen" => Some(today.add(2)),
-                _ => DAYS.iter().position(|n| n.contains(&low.as_str())).map(|wd| {
+                _ => DAYS.iter().zip(SHORT_DE).position(|(n, de)| n.contains(&low.as_str()) || german && low == de).map(|wd| {
                     let ahead = (wd as i64 - today.weekday() as i64).rem_euclid(7);
                     today.add(if ahead == 0 { 7 } else { ahead })
                 }),
@@ -106,7 +122,8 @@ pub fn duration(text: &str) -> Option<i64> {
         return (1..=1440).contains(&m).then(|| m * 60);
     }
     if let Some((m, s)) = t.split_once(':') {
-        let v = m.trim().parse::<i64>().ok()?.checked_mul(60)?.checked_add(s.trim().parse().ok()?)?;
+        let part = |p: &str| p.trim().parse::<u32>().ok().map(i64::from);
+        let v = part(m)? * 60 + part(s)?;
         return (v > 0 && v <= DAY_MAX).then_some(v);
     }
     let (mut total, mut num) = (0i64, String::new());
@@ -186,5 +203,38 @@ mod tests {
         ] {
             assert_eq!(duration(s).unwrap_or(0), v, "{s}");
         }
+    }
+    #[test]
+    fn am_before_a_german_day_is_no_time() {
+        let t = Date::new(2026, 12, 24); // Thursday
+        let p = |s: &str| read(s, t, false).map(|e| (e.title, e.day, e.minutes));
+        assert_eq!(p("Party um 12:30 am Samstag"), Some(("Party".into(), t.add(2), Some(750))));
+        assert_eq!(p("Team 2 am Freitag"), Some(("Team 2".into(), t.add(1), None)));
+        assert_eq!(p("Essen 12:30 am 24.12."), Some(("Essen am 24.12.".into(), t, Some(750))));
+        assert_eq!(p("Flight 3 am Monday"), Some(("Flight".into(), t.add(4), Some(180))));
+        assert_eq!(p("Flight 12:30 am"), Some(("Flight".into(), t, Some(30))));
+        assert_eq!(read("Party 12:30 am Sa", t, true).map(|e| (e.title, e.day, e.minutes)), Some(("Party".into(), t.add(2), Some(750))));
+    }
+    #[test]
+    fn short_german_days_only_in_german() {
+        let t = Date::new(2026, 12, 24); // Thursday
+        let p = |s: &str, german| read(s, t, german).map(|e| (e.title, e.day));
+        assert_eq!(p("Zadzwonić do mamy", false), Some(("Zadzwonić do mamy".into(), t)));
+        assert_eq!(p("do homework tomorrow", false), Some(("do homework".into(), t.add(1))));
+        assert_eq!(p("Zahnarzt am Mo", true), Some(("Zahnarzt".into(), t.add(4))));
+        assert_eq!(p("Essen so", true), Some(("Essen".into(), t.add(3))));
+        // Whole words and the short ones of the other languages everywhere.
+        for german in [false, true] {
+            assert_eq!(p("Zahnarzt am Montag", german), Some(("Zahnarzt".into(), t.add(4))));
+            assert_eq!(p("Dentist on Mon", german), Some(("Dentist".into(), t.add(4))));
+            assert_eq!(p("Dentysta w pt", german), Some(("Dentysta".into(), t.add(1))));
+        }
+    }
+    #[test]
+    fn nothing_lasts_less_than_nothing() {
+        for bad in ["-1:90", "-0:30", "2:-30"] {
+            assert_eq!(duration(bad), None, "{bad}");
+        }
+        assert_eq!((duration("1:90"), duration("0:30"), duration("99999999999:1")), (Some(150), Some(30), None));
     }
 }

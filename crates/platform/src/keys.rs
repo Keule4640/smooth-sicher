@@ -111,6 +111,16 @@ impl Machine {
             self.down[VK_RWIN.0 as usize] = false;
         }
     }
+    /// The Windows key goes down although Windows holds none: whatever we still take for held since the last time was let go
+    /// where we could not see it. `eaten` stays, so that a release still goes where its press went.
+    fn fresh(&mut self, vk: u16, down: bool, held: impl Fn(VIRTUAL_KEY) -> bool) {
+        if down && matches!(VIRTUAL_KEY(vk), VK_LWIN | VK_RWIN) && !held(VK_LWIN) && !held(VK_RWIN) {
+            self.win = false;
+            for (k, down) in self.down.iter_mut().enumerate().filter(|k| *k.1) {
+                *down = held(VIRTUAL_KEY(k as u16));
+            }
+        }
+    }
     /// A release has to go where the press went. If Windows saw one and not the other, the key
     /// would stay down for every program.
     fn step(&mut self, vk: u16, down: bool, on: &On) -> Verdict {
@@ -259,6 +269,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     if v == VK_SNAPSHOT || down && v == VK_S && held(VK_SHIFT) && (held(VK_LWIN) || held(VK_RWIN)) {
                         SNIP.store(GetTickCount64(), Relaxed);
                     }
+                    m.fresh(k.vkCode as u16, down, held);
                     m.agree(k.vkCode as u16, Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) });
                     if on.switching && !m.alt && !held(VK_MENU) {
                         // Alt was released where we could not see it.
@@ -417,5 +428,47 @@ mod tests {
         let off = On { win: false, alt_tab: false, volume: false, clips: false, switching: false };
         let v = run(&mut Machine::default(), &off, &[(LWIN, true), (0x31, true), (0x56, true), (LWIN, false), (ALT, true), (TAB, true), (ALT, false), (VK_VOLUME_UP.0, true)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
+    }
+    /// What the hook does when Windows holds only `held`.
+    fn heard(m: &mut Machine, held: &[u16], key: (u16, bool)) -> Verdict {
+        let is = |v: VIRTUAL_KEY| held.contains(&v.0);
+        m.fresh(key.0, key.1, is);
+        m.agree(key.0, Held { win: is(VK_LWIN) || is(VK_RWIN), alt: is(VK_LMENU), shift: is(VK_LSHIFT), ctrl: is(VK_LCONTROL) });
+        m.step(key.0, key.1, &ALL)
+    }
+    #[test]
+    fn the_windows_key_works_again_after_a_release_that_never_came() {
+        let start = Verdict { swallow: false, mask: true, key: Some(Key::Win) };
+        // Win+L, and Win+3 to a program running as administrator. Both are let go where we cannot see it.
+        for lost in [0x4C, 0x33] {
+            let mut m = Machine::default();
+            run(&mut m, &ALL, &[(LWIN, true), (lost, true)]);
+            heard(&mut m, &[], (LWIN, true));
+            assert_eq!(heard(&mut m, &[LWIN], (LWIN, false)), start, "{lost:x}");
+        }
+        let mut m = Machine::default();
+        run(&mut m, &ALL, &[(LWIN, true), (0x33, true)]);
+        heard(&mut m, &[], (LWIN, true));
+        assert_eq!(heard(&mut m, &[LWIN], (0x33, true)), Verdict { swallow: true, mask: false, key: Some(Key::App(2, false)) });
+        assert!(heard(&mut m, &[LWIN], (0x33, false)).swallow);
+    }
+    #[test]
+    fn a_held_windows_key_stays_held() {
+        // It repeats, and so does a second one pressed meanwhile.
+        for second in [LWIN, VK_RWIN.0] {
+            let mut m = Machine::default();
+            heard(&mut m, &[], (LWIN, true));
+            heard(&mut m, &[LWIN], (0x33, true));
+            heard(&mut m, &[LWIN], (second, true));
+            assert!(m.win && m.down[0x33]);
+            assert_eq!(heard(&mut m, &[LWIN], (0x33, true)), Verdict { swallow: true, ..Default::default() }, "no second window");
+        }
+        // W was down before and Windows knows it, so its release goes there too. 3 was kept, and so is its release.
+        let mut m = Machine::default();
+        run(&mut m, &ALL, &[(0x57, true), (LWIN, true), (0x33, true)]);
+        heard(&mut m, &[0x57], (LWIN, true));
+        assert!(m.down[0x57]);
+        assert!(!heard(&mut m, &[0x57, LWIN], (0x57, false)).swallow);
+        assert!(heard(&mut m, &[LWIN], (0x33, false)).swallow);
     }
 }

@@ -27,7 +27,20 @@ struct Raw<'a> {
 }
 
 fn unescape(s: &str) -> String {
-    s.replace("\\n", " ").replace("\\N", " ").replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\").trim().to_string()
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s.chars();
+    while let Some(c) = rest.next() {
+        match (c, rest.clone().next()) {
+            ('\\', Some('n' | 'N')) => out.push(' '),
+            ('\\', Some(e @ (',' | ';' | '\\'))) => out.push(e),
+            _ => {
+                out.push(c);
+                continue;
+            }
+        }
+        rest.next();
+    }
+    out.trim().to_string()
 }
 
 /// A line as name, parameters and value. A colon in quotes belongs to a parameter.
@@ -181,7 +194,7 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
     let mut nested = 0;
     for (name, params, val) in unfolded.lines().filter_map(property) {
         match (name.as_str(), val) {
-            ("BEGIN", "VEVENT") => cur = Some(Raw::default()),
+            ("BEGIN", "VEVENT") => (cur, nested) = (Some(Raw::default()), 0),
             ("END", "VEVENT") => raws.extend(cur.take()),
             ("BEGIN", _) if cur.is_some() => nested += 1,
             ("END", _) if cur.is_some() => nested -= 1,
@@ -232,7 +245,8 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
 /// The times are by the clocks the rule goes by, and `to_local` turns UTC seconds into those.
 fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i64, push: &mut dyn FnMut(i64)) {
     let get = |k: &str| rule.split(';').find_map(|p| p.split_once('=').filter(|x| x.0 == k).map(|x| x.1));
-    let step = get("INTERVAL").and_then(|v| v.parse::<i64>().ok()).unwrap_or(1).max(1);
+    // Further apart than anybody lives, and near enough to count with.
+    let step = get("INTERVAL").and_then(|v| v.parse::<i64>().ok()).unwrap_or(1).clamp(1, 20_000);
     let mut left = get("COUNT").and_then(|v| v.parse::<i64>().ok()).unwrap_or(i64::MAX);
     let until = get("UNTIL").and_then(|v| stamp(v, to_local)).map(|(t, day)| if day { t + DAY - 1 } else { t }).unwrap_or(i64::MAX);
     let (d0, tod) = (Date::of(start), start.rem_euclid(DAY));
@@ -278,6 +292,9 @@ fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i6
         if t > until || t >= hi || left <= 0 {
             return false;
         }
+        if !months.is_empty() && !months.contains(&(d.m as i64)) {
+            return true;
+        }
         left -= 1;
         if t >= lo {
             push(t);
@@ -299,10 +316,12 @@ fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i6
             }
             "WEEKLY" if by.is_empty() => emit(d0.add(7 * k)),
             "WEEKLY" => {
-                let mon = d0.week_start(true).add(7 * k);
-                let mut days: Vec<usize> = by.iter().map(|b| b.1).collect();
+                let begins = get("WKST").and_then(|v| names.iter().position(|n| *n == v)).unwrap_or(0);
+                let into = |weekday: usize| (weekday + 7 - begins) as i64 % 7;
+                let first = d0.add(7 * k - into(d0.weekday()));
+                let mut days: Vec<i64> = by.iter().map(|b| into(b.1)).collect();
                 days.sort();
-                days.into_iter().all(|w| emit(mon.add(w as i64)))
+                days.into_iter().all(|w| emit(first.add(w)))
             }
             "MONTHLY" => {
                 let first = Date { d: 1, ..d0 }.add_months(k as i32);
@@ -479,5 +498,46 @@ mod tests {
     fn garbage_is_harmless() {
         assert!(events("BEGIN:VEVENT\nDTSTART:2026\nDTSTART:ąąąąąąąąąąąą\nRRULE:FREQ=WEEKLY;BYDAY=X\nRRULE:FREQ=WEEKLY;BYDAY=€\nEND:VEVENT", Date::new(2026, 1, 1), Date::new(2026, 2, 1), &|x| x)
             .is_empty());
+    }
+    #[test]
+    fn weeks_begin_where_the_rule_says() {
+        let at =
+            |rule: &str, start: &str, from: Date, n| list(&format!("BEGIN:VEVENT\nDTSTART:{start}\nRRULE:{rule}\nEND:VEVENT"), from, n).into_iter().map(|e| e.1[..10].to_string()).collect::<Vec<_>>();
+        let days = |week: &str| at(&format!("FREQ=WEEKLY;INTERVAL=2;COUNT=4;BYDAY=TU,SU{week}"), "19970805T090000", Date::new(1997, 8, 1), 60);
+        // Both examples are from RFC 5545, 3.8.5.3.
+        assert_eq!(days(";WKST=MO"), ["1997-08-05", "1997-08-10", "1997-08-19", "1997-08-24"]);
+        assert_eq!(days(";WKST=SU"), ["1997-08-05", "1997-08-17", "1997-08-19", "1997-08-31"]);
+        assert_eq!((days(""), days(";WKST=X")), (days(";WKST=MO"), days(";WKST=MO")));
+    }
+    #[test]
+    fn a_part_that_never_ends_costs_one_event() {
+        let r = list("BEGIN:VEVENT\nSUMMARY:one\nDTSTART:20261224T090000\nBEGIN:VALARM\nEND:VEVENT\nBEGIN:VEVENT\nSUMMARY:two\nDTSTART:20261224T100000\nEND:VEVENT", Date::new(2026, 12, 24), 1);
+        assert_eq!(r.iter().map(|e| e.0.as_str()).collect::<Vec<_>>(), ["one", "two"]);
+    }
+    #[test]
+    fn escapes_are_read_in_order() {
+        assert_eq!(unescape(r"\\\\server\\neu"), r"\\server\neu");
+        assert_eq!(unescape(r" a\, b\; c\nd\Ne\\\, "), r"a, b; c d e\,");
+        assert_eq!((unescape(r"C:\x"), unescape("ą\\")), (r"C:\x".into(), "ą\\".into()), "what means nothing stays");
+    }
+    #[test]
+    fn steps_without_end_come_once() {
+        for step in ["9223372036854775807", "4611686018427387904", "2147483647"] {
+            for freq in ["DAILY", "WEEKLY", "WEEKLY;BYDAY=TH", "MONTHLY", "YEARLY", "YEARLY;BYMONTH=12"] {
+                let r = list(&format!("BEGIN:VEVENT\nDTSTART:20261224T090000\nRRULE:FREQ={freq};INTERVAL={step}\nEND:VEVENT"), Date::new(2026, 12, 24), 5);
+                assert_eq!(r.len(), 1, "{freq} {step}");
+            }
+        }
+    }
+    #[test]
+    fn months_limit_the_shorter_rules() {
+        let at =
+            |rule: &str, start: &str, from: Date, n| list(&format!("BEGIN:VEVENT\nDTSTART:{start}\nRRULE:{rule}\nEND:VEVENT"), from, n).into_iter().map(|e| e.1[..10].to_string()).collect::<Vec<_>>();
+        let year = |rule: &str| at(rule, "20260101T090000", Date::new(2026, 1, 1), 364);
+        assert_eq!(year("FREQ=MONTHLY;BYMONTH=1,7;BYMONTHDAY=1"), ["2026-01-01", "2026-07-01"]);
+        assert_eq!(year("FREQ=WEEKLY;BYMONTH=2;BYDAY=MO"), ["2026-02-02", "2026-02-09", "2026-02-16", "2026-02-23"]);
+        assert_eq!(year("FREQ=WEEKLY;BYMONTH=7").len(), 5);
+        assert_eq!(year("FREQ=DAILY;BYMONTH=1,2").len(), 59);
+        assert_eq!(year("FREQ=MONTHLY;BYMONTH=3,5;COUNT=2"), ["2026-03-01", "2026-05-01"], "the others do not count");
     }
 }

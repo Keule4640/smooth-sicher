@@ -384,15 +384,21 @@ pub struct Command {
     pub run: Vec<String>,
 }
 impl Command {
-    /// `play = Steam, Discord, Spotify`
+    /// `play = Steam, Discord, "C:\Foo, Inc\a.exe"`
     pub fn parse(s: &str) -> Option<Command> {
         let (word, rest) = s.split_once('=')?;
-        let run: Vec<String> = rest.split(',').map(|t| t.trim().trim_matches('"').to_string()).filter(|t| !t.is_empty()).take(12).collect();
+        let (pairs, mut quoted) = (rest.matches('"').count() % 2 == 0, false);
+        let comma = |c: char| {
+            quoted ^= pairs && c == '"';
+            c == ',' && !quoted
+        };
+        let run: Vec<String> = rest.split(comma).map(|t| t.trim().trim_matches('"').to_string()).filter(|t| !t.is_empty()).take(12).collect();
         let word = word.trim().to_string();
         (!word.is_empty() && !run.is_empty()).then_some(Command { word, run })
     }
     pub fn text(&self) -> String {
-        format!("{} = {}", self.word, self.run.join(", "))
+        let run: Vec<String> = self.run.iter().map(|r| if r.contains(',') { format!("\"{r}\"") } else { r.clone() }).collect();
+        format!("{} = {}", self.word, run.join(", "))
     }
 }
 /// How everything looks, under a name.
@@ -570,6 +576,21 @@ impl Ai {
         }
     }
 }
+/// As much of a value as makes sense: a list or a table loses only the entries that do not.
+fn sound(v: &toml::Value, ok: &dyn Fn(toml::Value) -> bool) -> Option<toml::Value> {
+    use toml::Value::{Array, Table};
+    if ok(v.clone()) {
+        return Some(v.clone());
+    }
+    let one = |k: &str, e| Table([(k.to_string(), e)].into_iter().collect());
+    let rest = match v {
+        Array(a) => Array(a.iter().filter_map(|e| sound(e, &|e| ok(Array(vec![e])))).collect()),
+        Table(t) => Table(t.iter().filter_map(|(k, e)| Some((k.clone(), sound(e, &|e| ok(one(k, e)))?))).collect()),
+        _ => return None,
+    };
+    let empty = rest.as_array().is_some_and(Vec::is_empty) || rest.as_table().is_some_and(toml::Table::is_empty);
+    (!empty && ok(rest.clone())).then_some(rest)
+}
 impl Config {
     /// One bad value must not throw away the whole file, so each section is read on its own.
     pub fn parse(text: &str) -> Config {
@@ -579,16 +600,8 @@ impl Config {
             if let Ok(x) = v.clone().try_into() {
                 return x;
             }
-            // Drop the keys that do not parse, keep the rest.
-            let mut good = toml::Table::new();
-            for (key, val) in v.as_table().into_iter().flatten() {
-                let mut one = toml::Table::new();
-                one.insert(key.clone(), val.clone());
-                if toml::Value::Table(one).try_into::<T>().is_ok() {
-                    good.insert(key.clone(), val.clone());
-                }
-            }
-            toml::Value::Table(good).try_into().unwrap_or_default()
+            // Drop what does not parse, keep the rest.
+            sound(v, &|v| v.try_into::<T>().is_ok()).and_then(|v| v.try_into().ok()).unwrap_or_default()
         }
         let mut c = Config {
             general: section(&t, "general"),
@@ -636,6 +649,12 @@ impl Config {
             let _ = std::fs::copy(path, path.with_extension("broken.toml"));
         }
         Config::parse(&t)
+    }
+    /// The settings in a backup, or `None` if there is none or it is damaged. What is in use now would be lost for defaults.
+    pub fn restore(path: &Path) -> Option<Config> {
+        let t = crate::store::read(path)?;
+        let whole = t.parse::<toml::Table>().is_ok_and(|t| !t.is_empty());
+        whole.then(|| Config::parse(&t))
     }
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         let text = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
@@ -769,5 +788,47 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn one_bad_entry_costs_one_entry() {
+        use Island::*;
+        let mut c = Config::default();
+        c.sample_profiles("A", "B", "C");
+        c.ai.accounts = [("claude".to_string(), Seat::Hidden), ("codex".to_string(), Seat::Bar)].into();
+        c.bar.order = vec![Status, Pill, Apps, Mic];
+        let text = toml::to_string_pretty(&c).unwrap();
+        let (head, profiles) = text.split_at(text.find("[[extras.profiles]]").unwrap());
+        let bad = format!("{}{}", head.replacen("codex = \"bar\"", "codex = \"roof\"", 1).replacen("\"mic\"", "\"new\"", 1), profiles.replacen("\"memory\"", "\"new\"", 1));
+        let mut want = c.clone();
+        want.ai.accounts.remove("codex");
+        want.bar.order.pop();
+        want.extras.profiles[0].order.remove(0);
+        assert_eq!(Config::parse(&bad), want);
+        // Half a town is none, and a list in which nothing makes sense is as good as not there.
+        let c = Config::parse("[weather]\nunits = \"fahrenheit\"\ntown = { name = \"X\", region = \"\", lat = \"far\", lon = 1.0 }\n[bar]\npins = [5]\norder = [\"new\"]\n");
+        assert_eq!((c.weather.town, c.weather.units, c.bar.pins, c.bar.order), (None, Units::Fahrenheit, None, Bar::default().order));
+    }
+    #[test]
+    fn a_comma_in_quotes_belongs_to_the_name() {
+        let c = Command::parse(r#"play = "C:\Foo, Inc\a.exe", Steam"#).unwrap();
+        assert_eq!(c.run, [r"C:\Foo, Inc\a.exe", "Steam"]);
+        assert_eq!(c.text(), r#"play = "C:\Foo, Inc\a.exe", Steam"#);
+        assert_eq!(Command::parse(&c.text()), Some(c));
+        // A quote that is never closed holds nothing together.
+        assert_eq!(Command::parse("play = \"Steam, Discord").unwrap().run, ["Steam", "Discord"]);
+    }
+    #[test]
+    fn a_damaged_backup_is_no_backup() {
+        let p = std::env::temp_dir().join(format!("smooth-backup-{}.toml", std::process::id()));
+        assert_eq!(Config::restore(&p), None, "not there");
+        for bad in ["", " \n", "# nothing\n", "\0\0\0\0", "[look\ntint = 0.5"] {
+            std::fs::write(&p, bad).unwrap();
+            assert_eq!(Config::restore(&p), None, "{bad:?}");
+        }
+        let mut c = Config::default();
+        c.look.tint = 0.5;
+        c.save(&p).unwrap();
+        assert_eq!(Config::restore(&p), Some(c));
+        let _ = std::fs::remove_file(p);
     }
 }
