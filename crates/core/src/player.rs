@@ -232,12 +232,21 @@ pub fn subtitles(text: &str) -> Vec<Cue> {
     }
     let mut out = vec![];
     let mut lines = text.lines().peekable();
+    // The line before a time is its number.
+    let number = |l: &str| l.trim().parse::<u64>().ok();
+    let mut before = "";
     while let Some(l) = lines.next() {
+        let own = number(std::mem::replace(&mut before, l));
         let Some((a, b)) = l.split_once("-->") else { continue };
         let (Some(from), Some(to)) = (time(a), time(b)) else { continue };
         let mut said = vec![];
         while let Some(l) = lines.next_if(|l| !l.trim().is_empty() && !l.contains("-->")) {
             said.push(plain(l));
+            before = l;
+        }
+        // Without an empty line in between, the last one is already the number of the next.
+        if lines.peek().is_some_and(|l| l.contains("-->")) && own.is_some() && number(before).and_then(|n| n.checked_sub(1)) == own {
+            said.pop();
         }
         let text = said.join("\n").trim().to_string();
         if !text.is_empty() && to > from {
@@ -372,6 +381,16 @@ mod tests {
         let v = subtitles("WEBVTT\n\n01:00.000 --> 01:02.000 line:90%\nHi\n\nx --> y\nno\n");
         assert_eq!(v, [Cue { from: 60.0, to: 62.0, text: "Hi".into() }]);
         assert!(subtitles("").is_empty() && said(&[], 1.0).is_empty());
+    }
+    #[test]
+    fn subtitles_without_empty_lines() {
+        let t = |a: u32| format!("00:00:0{a},000 --> 00:00:0{},000", a + 1);
+        let read = |s: String| subtitles(&s).into_iter().map(|c| c.text).collect::<Vec<_>>();
+        assert_eq!(read(format!("1\n{}\nA\n2\n{}\nB\n3\n{}\nC\n", t(1), t(2), t(3))), ["A", "B", "C"]);
+        assert_eq!(read(format!("1\n{}\n2\n{}\nB\n", t(1), t(2))), ["B"]);
+        // Somebody who counts down says so.
+        assert_eq!(read(format!("{}\n3\n{}\n2\n{}\n1\n", t(1), t(2), t(3))), ["3", "2", "1"]);
+        assert_eq!(read(format!("1\n{}\n3\n\n2\n{}\n2\n\n3\n{}\n1\n", t(1), t(2), t(3))), ["3", "2", "1"]);
     }
     #[test]
     fn removing_keeps_the_shuffled_order() {
