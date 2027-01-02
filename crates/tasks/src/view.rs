@@ -118,6 +118,17 @@ pub enum Row {
     Past(usize),
     Person(usize),
 }
+/// What a graph belongs to. Its place changes when drives and adapters come and go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Device {
+    Cpu,
+    Memory,
+    /// By the numbers of Windows.
+    Drive(u32),
+    Adapter(u32),
+    /// These stay as they are.
+    Card(usize),
+}
 pub struct Menu {
     pub at: (f32, f32),
     /// The one that is so already.
@@ -345,6 +356,11 @@ impl State {
     /// How many graphs there are: processor, memory, drives, adapters, graphics cards.
     pub fn graphs(&self) -> usize {
         2 + self.perf.drives.len() + self.perf.adapters.len() + self.gpu.cards.len()
+    }
+    /// What they belong to, in the same order.
+    pub fn devices(&self) -> Vec<Device> {
+        let (drives, adapters) = (self.perf.drives.iter().map(|d| Device::Drive(d.number)), self.perf.adapters.iter().map(|a| Device::Adapter(a.index)));
+        [Device::Cpu, Device::Memory].into_iter().chain(drives).chain(adapters).chain((0..self.gpu.cards.len()).map(Device::Card)).collect()
     }
     pub fn card_shown(&self) -> Option<&Card> {
         self.gpu.cards.get(self.graph.checked_sub(2 + self.perf.drives.len() + self.perf.adapters.len())?)
