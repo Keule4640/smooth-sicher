@@ -117,8 +117,8 @@ def check(exe, dll, version):
     try:
         parts = resources(exe)
         icons = {name for name, _, size in parts.get(14, []) if size}
-        if not {1, 2} <= icons:
-            stop("the program lacks its own icon or the one of Smooth Player")
+        if not {1, 2, 3} <= icons:
+            stop("the program lacks its own icon, or the one of Smooth Player or of the task manager")
         if not any(size for _, _, size in parts.get(24, [])):
             stop("the program has no manifest")
         infos = [exe[at : at + size] for _, at, size in parts.get(16, [])]
