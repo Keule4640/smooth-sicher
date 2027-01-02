@@ -39,11 +39,7 @@ pub fn restart() -> bool {
     };
     unsafe { ShellExecuteExW(&mut i) }.is_ok()
 }
-/// Has this program do one thing as administrator, and waits until it is done.
-pub fn run(what: &str) -> Result<()> {
-    run_by(&std::env::current_exe().map_err(|e| Error::new(E_FAIL, e.to_string()))?, what)
-}
-/// The same by another copy of it.
+/// Has a copy of this program do one thing as administrator, and waits until it is done.
 pub fn run_by(exe: &std::path::Path, what: &str) -> Result<()> {
     let (exe, args) = (HSTRING::from(exe.as_os_str()), HSTRING::from(what));
     let mut i = SHELLEXECUTEINFOW {

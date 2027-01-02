@@ -60,10 +60,20 @@ pub fn ask(on: bool) -> Result<bool> {
         r => r.map(|_| true),
     }
 }
+/// Who can be asked to do it: to Smooth, which has the task manager removed, `--restore` means something else.
+fn doer(me: PathBuf, installed: PathBuf) -> PathBuf {
+    let ours = me.file_stem().is_some_and(|n| n.to_string_lossy().to_lowercase().starts_with("smooth-tasks"));
+    if ours {
+        me
+    } else {
+        installed
+    }
+}
 /// Switches it on or off; Windows asks for permission when that is needed.
 pub fn set(on: bool) -> Result<()> {
     if !admin::is() {
-        return admin::run(if on { ON } else { OFF });
+        admin::run_by(&doer(std::env::current_exe().map_err(wrong)?, install::target()), if on { ON } else { OFF })?;
+        return if is() == on { Ok(()) } else { Err(wrong("Das hat nicht geklappt.")) };
     }
     let exe = exe()?;
     if on {
