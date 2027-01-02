@@ -251,12 +251,17 @@ fn read(file: &Path, mhz: u32) -> Result<Vec<Past>> {
     Ok(out.into_values().filter(|p| p.cpu + p.sent + p.received > 0).collect())
 }
 
+/// Another user's task manager may be reading its copy right now.
+fn in_use(pid: u32) -> bool {
+    pid != std::process::id() && smooth_platform::util::process_path(pid).is_some_and(|p| p.to_lowercase().contains("smooth"))
+}
 /// Removes copies that were left over when the window was closed while one was read.
-fn clean(folder: &Path) {
+fn clean(folder: &Path, in_use: impl Fn(u32) -> bool) {
     for f in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         let name = f.file_name();
         let id = name.to_str().and_then(|n| n.strip_prefix("smooth-tasks-")).and_then(|n| n.strip_suffix(".dat").or(n.strip_suffix(".jfm")));
-        if id.is_some_and(|i| !i.is_empty() && i.bytes().all(|b| b.is_ascii_digit())) {
+        let id = id.filter(|i| i.bytes().all(|b| b.is_ascii_digit())).and_then(|i| i.parse().ok());
+        if id.is_some_and(|i| !in_use(i)) {
             let _ = std::fs::remove_file(f.path());
         }
     }
@@ -271,7 +276,7 @@ pub fn load(mhz: u32) -> Result<Vec<Past>> {
     let sru = windows.join(r"System32\sru");
     // Where only administrators can change it while it is read.
     let copy = windows.join(format!(r"Temp\smooth-tasks-{}.dat", std::process::id()));
-    clean(&windows.join("Temp"));
+    clean(&windows.join("Temp"), in_use);
     let done = std::process::Command::new(windows.join(r"System32\esentutl.exe"))
         .arg("/y")
         .arg(sru.join("SRUDB.dat"))
@@ -320,11 +325,11 @@ mod tests {
     fn old_copies_are_removed_and_nothing_else() {
         let dir = std::env::temp_dir().join(format!("smooth-tasks-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let all = ["smooth-tasks-12.dat", "smooth-tasks-12.jfm", "smooth-tasks-12.bin", "smooth-tasks-x.dat", "smooth-tasks-.dat", "other-12.dat"];
+        let all = ["smooth-tasks-12.dat", "smooth-tasks-12.jfm", "smooth-tasks-12.bin", "smooth-tasks-x.dat", "smooth-tasks-.dat", "other-12.dat", "smooth-tasks-16.dat"];
         all.iter().for_each(|n| std::fs::write(dir.join(n), "").unwrap());
-        clean(&dir);
+        clean(&dir, |pid| pid == 16);
         let left = all.map(|n| dir.join(n).exists());
         std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(left, [false, false, true, true, true, true]);
+        assert_eq!(left, [false, false, true, true, true, true, true]);
     }
 }
