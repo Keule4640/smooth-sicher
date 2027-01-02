@@ -2,6 +2,8 @@
 use smooth_compose::Bitmap;
 use smooth_core::player::{self, Cue};
 use smooth_platform::{image, util};
+use std::fs::File;
+use std::io::Write;
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -411,10 +413,20 @@ pub fn lists() -> Vec<String> {
 /// `false` when there is one of this name already.
 pub fn save_list(name: &str, files: &[String]) -> std::io::Result<bool> {
     let p = list_folder().ok_or(std::io::ErrorKind::NotFound)?.join(format!("{name}.m3u8"));
-    if p.exists() {
-        return Ok(false);
+    create(&p, |f| f.write_all(smooth_core::player_extra::m3u_write(files).as_bytes()))
+}
+/// A new file, whole or not at all. `false` when there is one already; that one stays as it is.
+fn create(p: &Path, write: impl FnOnce(&mut File) -> std::io::Result<()>) -> std::io::Result<bool> {
+    let mut f = match File::create_new(p) {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+        f => f?,
+    };
+    let done = write(&mut f);
+    drop(f);
+    if done.is_err() {
+        let _ = std::fs::remove_file(p);
     }
-    std::fs::write(p, smooth_core::player_extra::m3u_write(files)).map(|_| true)
+    done.map(|_| true)
 }
 /// Watches Windows at the recycle bin: what would be gone for good stays where it is.
 #[implement(IFileOperationProgressSink)]
@@ -608,4 +620,23 @@ pub fn choose(link: &Link, what: Choose) {
         }
         CoUninitialize();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_half_lists() {
+        let p = std::env::temp_dir().join(format!("smooth-list-{}.m3u8", std::process::id()));
+        let _ = std::fs::remove_file(&p);
+        let full = |f: &mut File| f.write_all(b"half").and(Err(std::io::ErrorKind::StorageFull.into()));
+        let (failed, left) = (create(&p, full), p.exists());
+        let (made, again) = (create(&p, |f| f.write_all(b"whole")), create(&p, full));
+        let text = std::fs::read(&p);
+        let _ = std::fs::remove_file(&p);
+        assert!(failed.is_err() && !left);
+        // One that is there already is neither written to nor deleted.
+        assert_eq!((made.unwrap(), again.unwrap(), text.unwrap()), (true, false, b"whole".to_vec()));
+    }
 }
