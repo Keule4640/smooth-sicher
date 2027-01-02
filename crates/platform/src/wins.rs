@@ -28,6 +28,7 @@ pub struct Win {
     /// The app's own id if it has one.
     pub aumid: String,
     pub exe: String,
+    /// 0 while nobody can say: a Store app that is minimised may have left its frame.
     pub pid: u32,
     pub minimized: bool,
     pub monitor: isize,
@@ -120,6 +121,9 @@ fn owner_of(h: HWND) -> Owner {
         if class(h) == "ApplicationFrameWindow" {
             if let Ok(c) = FindWindowExW(Some(h), None, w!("Windows.UI.Core.CoreWindow"), None) {
                 GetWindowThreadProcessId(c, Some(&mut pid));
+            } else {
+                // Minimised, or still starting. Ending the process of the frame would close every Store app.
+                return Owner { aumid: window_aumid(h).unwrap_or_default(), exe: process_path(pid).unwrap_or_default(), pid: 0 };
             }
         }
         Owner { aumid: window_aumid(h).or_else(|| process_aumid(pid)).unwrap_or_default(), exe: process_path(pid).unwrap_or_default(), pid }
@@ -152,7 +156,8 @@ impl Lister {
             })
             .collect();
         let live: HashSet<isize> = out.iter().map(|w| w.hwnd).collect();
-        owners.retain(|h, _| live.contains(h));
+        // Whoever could not be found yet is asked for again.
+        owners.retain(|h, o| o.pid != 0 && live.contains(h));
         out
     }
 }
@@ -604,5 +609,21 @@ mod tests {
         assert!(overlay_style(WS_EX_NOACTIVATE));
         assert!(!overlay_style(WS_EX_TOOLWINDOW));
         assert!(!overlay_style(WS_EX_TOPMOST));
+    }
+    #[test]
+    fn a_frame_without_its_app_has_no_process_to_end() {
+        unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            unsafe { DefWindowProcW(h, m, w, l) }
+        }
+        let make = |class: PCWSTR, parent: Option<HWND>| unsafe {
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), lpszClassName: class, ..Default::default() });
+            CreateWindowExW(Default::default(), class, w!("x"), if parent.is_some() { WS_CHILD } else { WS_POPUP }, 0, 0, 9, 9, parent, None, None, None).unwrap()
+        };
+        let frame = make(w!("ApplicationFrameWindow"), None);
+        assert_eq!(owner_of(frame).pid, 0, "the frame belongs to somebody else");
+        assert!(!end_task(0));
+        make(w!("Windows.UI.Core.CoreWindow"), Some(frame));
+        assert_eq!(owner_of(frame).pid, std::process::id());
+        let _ = unsafe { DestroyWindow(frame) };
     }
 }
