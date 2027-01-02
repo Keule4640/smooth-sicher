@@ -15,6 +15,11 @@ impl App {
                     self.tray_foreground(false);
                     return;
                 }
+                // The keyboard has only gone to our window on another screen, for what was just opened there.
+                let front = wins::foreground();
+                if !on && front != h && self.screens.iter().any(|s| s.input == front) {
+                    return;
+                }
                 // Clicking anywhere else closes what is open.
                 if !on && !self.soft && self.shown.panel.is_some() && !matches!(self.panel(), Some(What::Switcher | What::Welcome(_))) {
                     self.close(false);
