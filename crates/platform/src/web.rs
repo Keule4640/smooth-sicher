@@ -35,7 +35,18 @@ fn status(code: u32) -> HRESULT {
     HRESULT(0x8019_0000u32 as i32 | code as i32)
 }
 
-/// Not more than about `limit` bytes. `so_far` hears how many there are.
+/// All of it, or an error when it is more than `limit` bytes.
+pub fn whole(url: &str, limit: usize) -> Result<Vec<u8>> {
+    within(fetch(url, limit, |_| {})?, limit)
+}
+fn within(b: Vec<u8>, limit: usize) -> Result<Vec<u8>> {
+    if b.len() > limit {
+        return Err(Error::new(status(413), "too much"));
+    }
+    Ok(b)
+}
+
+/// Not more than about `limit` bytes, which cuts off the rest. `so_far` hears how many there are.
 pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
     unsafe {
         let wide: Vec<u16> = url.encode_utf16().collect();
@@ -72,5 +83,16 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
             so_far(out.len());
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn half_a_document_is_an_error() {
+        assert_eq!(within(vec![1; 8], 8).unwrap().len(), 8);
+        // `fetch` stops once it has more than it may have.
+        assert!(within(vec![1; 9], 8).is_err_and(|e| !missing(&e)));
     }
 }

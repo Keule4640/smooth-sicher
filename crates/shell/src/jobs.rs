@@ -342,6 +342,8 @@ pub fn towns(link: &Link, name: String) {
         link.send(Msg::Towns(name, v));
     });
 }
+/// Room for many years of a busy calendar. Half of one would look like all of it, so beyond this nothing is taken.
+const CALENDAR: usize = 64 << 20;
 /// Calendars from last year to next year; a calendar that cannot be fetched keeps its last copy.
 pub fn calendars(link: &Link, urls: Vec<String>) {
     let link = link.clone();
@@ -352,18 +354,22 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
         let mut all = vec![];
         for u in &urls {
             let copy = dir.join(format!("{:016x}.ics", hash(u)));
-            let text = match os::web::fetch(u, 8 << 20, |_| {}).map(|b| unfold(&b)) {
-                Ok(t) if t.contains("BEGIN:VCALENDAR") => {
-                    let _ = smooth_core::store::write_atomic(&copy, t.as_bytes());
-                    t
-                }
-                _ => std::fs::read_to_string(&copy).unwrap_or_default(),
-            };
+            let text = newest(os::web::whole(u, CALENDAR).ok(), &copy);
             all.extend(ics::events(&text, today.add(-60), today.add(370), &to_local));
         }
         all.sort_by_key(|e| e.start);
         link.send(Msg::Events(urls, all));
     });
+}
+/// What has just been fetched, kept as the new copy, or the last copy if that is no calendar.
+fn newest(fetched: Option<Vec<u8>>, copy: &Path) -> String {
+    match fetched.map(|b| unfold(&b)) {
+        Some(t) if t.contains("BEGIN:VCALENDAR") => {
+            let _ = smooth_core::store::write_atomic(copy, t.as_bytes());
+            t
+        }
+        _ => std::fs::read_to_string(copy).unwrap_or_default(),
+    }
 }
 /// The text of a calendar. Long lines go on after a line break and a blank, and some programs break them in the middle of a
 /// letter, so they are put together before the bytes become text.
@@ -538,6 +544,20 @@ mod tests {
         assert_eq!(unfold(b"SUMMARY:M\xc3\r\n \xbcll\r\nEND:VEVENT\r\n"), "SUMMARY:Müll\r\nEND:VEVENT\r\n");
         assert_eq!(unfold(b"SUMMARY:M\xc3\n\t\xbcll\n  raus\n"), "SUMMARY:Müll raus\n");
         assert_eq!(unfold(b""), "");
+    }
+    #[test]
+    fn the_last_copy_of_a_calendar_stays_until_there_is_a_whole_one() {
+        let copy = std::env::temp_dir().join(format!("smooth-calendar-{}.ics", std::process::id()));
+        let (old, new) = ("BEGIN:VCALENDAR\nold", "BEGIN:VCALENDAR\nnew");
+        assert_eq!(newest(Some(old.into()), &copy), old);
+        // Too big or no network, and the page of a server that is down.
+        for bad in [None, Some(b"<html>".to_vec())] {
+            assert_eq!(newest(bad, &copy), old);
+            assert_eq!(std::fs::read_to_string(&copy).unwrap(), old);
+        }
+        assert_eq!((newest(Some(new.into()), &copy), newest(None, &copy)), (new.to_string(), new.to_string()));
+        std::fs::remove_file(&copy).unwrap();
+        assert_eq!(newest(None, &copy), "");
     }
     #[test]
     fn a_picture_that_cannot_be_saved_says_why() {
