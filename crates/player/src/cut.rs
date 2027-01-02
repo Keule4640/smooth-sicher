@@ -464,9 +464,9 @@ fn write(src: &Source, job: &Job, way: Way, cut: (Option<f64>, Option<f64>), out
                 let _ = tx.send(r);
             })
         },
-        || {
-            let _ = ready.Cancel();
-        },
+        // Called off while it prepares, Windows often never says that it is done. That it is stopped
+        // counts as soon as it has got ready, which takes a moment only.
+        || {},
         || {},
     )?;
     if !ready.CanTranscode()? {
