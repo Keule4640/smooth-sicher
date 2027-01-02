@@ -56,13 +56,15 @@ impl App {
                 self.choose(if back { -1 } else { 1 });
             }
             Key::SwitchKey(k) => self.switch_key(VIRTUAL_KEY(k)),
-            Key::SwitchDone => {
-                let to = self.st.switch.get(self.st.selected).copied();
-                self.end_switch();
-                if let Some(h) = to {
-                    wins::activate(h);
-                }
-            }
+            Key::SwitchDone => self.switch_to(),
+        }
+    }
+    /// Go to the chosen window.
+    fn switch_to(&mut self) {
+        let to = self.st.switch.get(self.st.selected).copied();
+        self.end_switch();
+        if let Some(h) = to {
+            wins::activate(h);
         }
     }
     fn choose(&mut self, by: isize) {
@@ -79,7 +81,6 @@ impl App {
     }
     pub fn end_switch(&mut self) {
         self.cancel(Tick::Switcher);
-        keys::SWITCHING.store(false, Relaxed);
         self.st.switch.clear();
         self.switch_all.clear();
         if self.panel() == Some(&What::Switcher) {
@@ -88,8 +89,13 @@ impl App {
     }
     fn switch_key(&mut self, k: VIRTUAL_KEY) {
         let filter = !self.st.draft(Field::Filter).is_empty();
+        // Alt is still down, so the hook does not know that this ends it.
+        let over = || keys::SWITCHING.store(false, Relaxed);
         match k {
-            VK_ESCAPE => return self.end_switch(),
+            VK_ESCAPE => {
+                over();
+                return self.end_switch();
+            }
             VK_LEFT => return self.choose(-1),
             VK_RIGHT => return self.choose(1),
             VK_UP | VK_DOWN => return self.go_switcher(if k == VK_UP { -1.0 } else { 1.0 }),
@@ -103,12 +109,16 @@ impl App {
                 }
                 return;
             }
-            VK_RETURN => return self.key(keys::Key::SwitchDone),
+            VK_RETURN => {
+                over();
+                return self.switch_to();
+            }
             VIRTUAL_KEY(0x31..=0x39) if !filter => {
                 let i = (k.0 - VK_1.0) as usize;
                 if i < self.st.switch.len() {
                     self.st.selected = i;
-                    self.key(keys::Key::SwitchDone);
+                    over();
+                    self.switch_to();
                 }
                 return;
             }

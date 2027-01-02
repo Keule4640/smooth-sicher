@@ -35,7 +35,8 @@ pub static WIN: AtomicBool = AtomicBool::new(false);
 pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
 pub static VOLUME: AtomicBool = AtomicBool::new(false);
 pub static CLIPS: AtomicBool = AtomicBool::new(false);
-/// Set by the shell while the window switcher is open.
+/// The window switcher is open. The hook sets it and, when Alt is let go, clears it: by the time the shell gets to that, Alt+Tab
+/// may have been pressed again. The shell clears it when something else ends the switcher.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
 /// When keys for a screenshot were pressed last, in milliseconds since the start of Windows; 0 for never.
@@ -230,6 +231,15 @@ impl Machine {
     }
 }
 
+/// Whether the switcher is open once the shell has been sent this. The next key already goes by it.
+fn switching(now: bool, key: Key) -> bool {
+    match key {
+        Key::Switch(_) => true,
+        Key::SwitchDone => false,
+        _ => now,
+    }
+}
+
 thread_local! {
     static STATE: RefCell<(Machine, Option<Post<Key>>)> = RefCell::new((Machine::default(), None));
 }
@@ -288,9 +298,10 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     }
                     let v = m.step(k.vkCode as u16, down, &on);
                     if let (Some(key), Some(p)) = (v.key, post.as_ref()) {
-                        // Before the shell gets to it, so the next key already goes to the switcher.
-                        if matches!(key, Key::Switch(_)) {
-                            SWITCHING.store(true, Relaxed);
+                        // Before the shell gets to it.
+                        let now = SWITCHING.load(Relaxed);
+                        if switching(now, key) != now {
+                            SWITCHING.store(!now, Relaxed);
                         }
                         p(key);
                     }
@@ -405,6 +416,26 @@ mod tests {
         let v = run(&mut m, &on, &[(TAB, false), (0x31, true), (ALT, false)]);
         assert_eq!(v[1], Verdict { swallow: true, mask: false, key: Some(Key::SwitchKey(0x31)) });
         assert_eq!(v[2], Verdict { swallow: false, mask: true, key: Some(Key::SwitchDone) });
+    }
+    #[test]
+    fn alt_tab_twice_before_the_shell_gets_to_it() {
+        let (mut m, mut open, mut sent) = (Machine::default(), false, vec![]);
+        let twice = [(ALT, true), (TAB, true), (TAB, false), (ALT, false)].repeat(2);
+        for (vk, down) in twice {
+            let v = m.step(vk, down, &On { switching: open, ..ALL });
+            assert_eq!(v.swallow, vk == TAB);
+            if let Some(k) = v.key {
+                open = switching(open, k);
+                sent.push(k);
+            }
+        }
+        assert_eq!(sent, [Key::Switch(false), Key::SwitchDone].repeat(2));
+        assert!(!open);
+        // With the switcher closed, letting go of Alt says nothing, and keys are typed.
+        let v = run(&mut m, &On { switching: open, ..ALL }, &[(0x31, true), (0x31, false), (ALT, true), (ALT, false)]);
+        assert!(v.iter().all(|v| *v == Verdict::default()));
+        // What is typed into it leaves it open.
+        assert!(switching(true, Key::SwitchKey(0x31)) && !switching(false, Key::Win));
     }
     #[test]
     fn releases_follow_their_presses() {
