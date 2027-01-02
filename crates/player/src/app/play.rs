@@ -60,6 +60,13 @@ impl App {
             self.typing = None;
         }
         self.edits += 1;
+        // A place somebody is just dragging to belongs to the file before.
+        if matches!(self.drag, Some(Act::Seek | Act::Handle(_))) {
+            self.drag = None;
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+        }
         (self.turn, self.shift, self.chase, self.skip.0) = (0, 0.0, None, None);
         self.pictures.clear();
         self.surface.set((0.0, 0.0));
