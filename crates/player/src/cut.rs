@@ -2,6 +2,7 @@
 //! Windows does the work (`MediaTranscoder`). The source is only ever read; the new file has a name of
 //! its own while it is written and gets the real one when it is complete.
 #![allow(non_snake_case)]
+use crate::recode;
 use smooth_core::player;
 use smooth_core::player_export::{self as sums, Plan};
 use smooth_platform::{image, util};
@@ -69,7 +70,7 @@ impl Running {
 }
 
 /// Why there is no file.
-enum Stop {
+pub enum Stop {
     Cancelled,
     Say(String),
     Win(Error),
@@ -79,7 +80,7 @@ impl From<Error> for Stop {
         Stop::Win(e)
     }
 }
-type Made<T> = std::result::Result<T, Stop>;
+pub type Made<T> = std::result::Result<T, Stop>;
 fn say<T>(s: &str) -> Made<T> {
     Err(Stop::Say(s.into()))
 }
@@ -124,13 +125,14 @@ fn refused(r: TranscodeFailureReason) -> String {
     .into()
 }
 
-/// Windows cannot begin in the middle of most VP9 films. Trying again would not help.
-fn no_start(e: &Error, video: &str, starts: bool) -> Option<&'static str> {
-    (starts && video.starts_with("VP9") && e.code().0 as u32 == 0xc00d_36c8).then_some("Bei VP9-Videos kann Windows den Anfang nicht wegschneiden. Lass ihn stehen und kürze nur das Ende.")
-}
-/// With AV1 it says nothing at all, and the file shows what comes before.
+/// The transcoder cannot begin in the middle of these: with VP9 it gives up, with AV1 it says nothing at
+/// all and shows what comes before. `recode` can. This is what there is to say should that fail too.
 fn wrong_start(video: &str, starts: bool) -> Option<&'static str> {
-    (starts && (video.starts_with("AV1") || video.starts_with("AV01"))).then_some("Bei AV1-Videos kann Windows den Anfang nicht richtig wegschneiden. Lass ihn stehen und kürze nur das Ende.")
+    (starts && ["VP9", "AV1", "AV01"].iter().any(|k| video.starts_with(k))).then_some("Bei diesem Video kann Windows den Anfang nicht wegschneiden. Lass ihn stehen und kürze nur das Ende.")
+}
+/// Whether `why` has something better to say about an error: about the file, the drive or the memory.
+fn telling(e: &Error) -> bool {
+    matches!(e.code().0 as u32, 0x8007_0002 | 0x8007_0003 | 0x8007_0005 | 0x8007_000e | 0x8007_0020 | 0x8007_0021 | 0x8007_0027 | 0x8007_0070)
 }
 
 // Names and files.
@@ -281,8 +283,6 @@ struct Source {
     marked: bool,
     lying: bool,
     fps: (u32, u32),
-    /// What Windows believes it to be.
-    said: Option<(u32, u32)>,
     /// Seconds, 0 when unknown.
     length: f64,
     video: String,
@@ -364,7 +364,6 @@ fn look(path: &str) -> Made<Source> {
         marked: held != VideoOrientation::Normal,
         lying,
         fps: told.or(said).unwrap_or((30, 1)),
-        said,
         length,
         video: picture.map_or(String::new(), |v| kind(v.Subtype())),
         // When Windows says nothing at all, there is probably sound.
@@ -446,6 +445,12 @@ fn profile(src: &Source, job: &Job, way: Way) -> Result<MediaEncodingProfile> {
 
 /// Writes one file. `from` and `to` in seconds; `None` where nothing is cut off.
 fn write(src: &Source, job: &Job, way: Way, cut: (Option<f64>, Option<f64>), out: &Path, stop: &AtomicBool, tell: &dyn Fn(Progress)) -> Made<()> {
+    if let Some(m) = wrong_start(&src.video, job.what == What::Video && cut.0.is_some()) {
+        let (Way::Encode { plan, card }, Some(from)) = (way, cut.0) else { return say(m) };
+        let (w, h) = sums::sizes(plan.w, plan.h, job.turn, src.lying).1;
+        let o = recode::Order { from, to: cut.1, w, h, turn: job.turn, fps: src.fps, video: plan.video, audio: plan.audio, hertz: src.hertz(), card };
+        return recode::write(&src.path, out, &o, stop, tell);
+    }
     let to = StorageFile::GetFileFromPathAsync(&HSTRING::from(out.as_os_str()))?.join()?;
     let t = MediaTranscoder::new()?;
     t.SetHardwareAccelerationEnabled(!matches!(way, Way::Encode { card: false, .. }))?;
@@ -521,7 +526,7 @@ fn write(src: &Source, job: &Job, way: Way, cut: (Option<f64>, Option<f64>), out
 
 fn work(job: &Job, stop: &AtomicBool, tell: &dyn Fn(Progress)) -> Made<PathBuf> {
     tell(Progress::At(0.0));
-    let mut src = look(&job.source)?;
+    let src = look(&job.source)?;
     let video = job.what == What::Video;
     if video && src.w == 0 {
         return say("In dieser Datei ist kein Bild. Speichere sie als Musik.");
@@ -544,15 +549,7 @@ fn work(job: &Job, stop: &AtomicBool, tell: &dyn Fn(Progress)) -> Made<PathBuf> 
     let (starts, ends) = (from > 0.01, !open && (src.length <= 0.0 || to < src.length - 0.05));
     let mut cut = (starts.then_some(from), (!open && (starts || ends)).then_some(to));
     let trimmed = starts || ends;
-    if let Some(s) = wrong_start(&src.video, video && starts) {
-        return say(s);
-    }
-    if starts && src.video.starts_with("VP9") {
-        // With any other rate Windows makes a file whose beginning stands still, instead of saying
-        // that it cannot do it.
-        src.fps = src.said.unwrap_or(src.fps);
-    }
-
+    let special = wrong_start(&src.video, video && starts);
     let sound = src.audio.is_some() && !job.mute;
     let fps = src.fps.0 as f64 / src.fps.1 as f64;
     let (w, h) = sums::fit(src.w, src.h, u32::MAX);
@@ -596,7 +593,7 @@ fn work(job: &Job, stop: &AtomicBool, tell: &dyn Fn(Progress)) -> Made<PathBuf> 
         // Microsoft describes the end in two ways: as a moment, and as counted from the end.
         // The new file tells which one is true here.
         let full = matches!(&done, Err(Stop::Win(e)) if e.code() == ERROR_DISK_FULL.to_hresult() || e.code() == ERROR_HANDLE_DISK_FULL.to_hresult());
-        if let (false, false, Some(end)) = (good || full, matches!(done, Err(Stop::Cancelled)), cut.1.filter(|_| src.length > 0.0)) {
+        if let (false, false, Some(end)) = (good || full, matches!(done, Err(Stop::Cancelled)), cut.1.filter(|_| src.length > 0.0 && special.is_none())) {
             let other = (cut.0, Some(src.length - end).filter(|s| *s > 0.01));
             drop(part);
             part = Part::new(&goal)?;
@@ -622,9 +619,9 @@ fn work(job: &Job, stop: &AtomicBool, tell: &dyn Fn(Progress)) -> Made<PathBuf> 
         }
     }
     let Some(mut part) = made else {
-        return Err(match last {
-            Stop::Win(e) => no_start(&e, &src.video, starts).map_or(Stop::Win(e), |s| Stop::Say(s.into())),
-            e => e,
+        return Err(match (last, special) {
+            (Stop::Win(e), Some(s)) if !telling(&e) => Stop::Say(s.into()),
+            (e, _) => e,
         });
     };
 
@@ -724,16 +721,59 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_vp9_cannot_begin_later() {
-        let e = |c: u32| Error::from(HRESULT(c as i32));
-        assert!(no_start(&e(0xc00d_36c8), "VP90", true).is_some() && no_start(&e(0xc00d_36c8), "VP9", true).is_some());
-        for (c, video, starts) in [(0xc00d_36c8, "VP90", false), (0xc00d_36c8, "H264", true), (0x8007_0005, "VP90", true)] {
-            assert_eq!(no_start(&e(c), video, starts), None);
+    fn only_some_cannot_begin_later() {
+        for v in ["VP90", "VP9", "AV01", "AV1"] {
+            assert!(wrong_start(v, true).is_some() && wrong_start(v, false).is_none(), "{v}");
         }
+        assert!(["H264", "HEVC", "VP80", ""].iter().all(|v| wrong_start(v, true).is_none()));
+        assert!(telling(&ERROR_DISK_FULL.into()) && !telling(&Error::from(HRESULT(0xc00d_36b4_u32 as i32))) && !telling(&E_FAIL.into()));
     }
+    /// Little films of 71 pictures, 30 a second: picture `n` has the brightness 16 + 3 n, whole ones are
+    /// 0 and 40, and a tone begins after one and a half seconds.
     #[test]
-    fn av1_never_shows_the_wrong_piece() {
-        assert!(wrong_start("AV01", true).is_some() && wrong_start("AV1", true).is_some());
-        assert_eq!((wrong_start("AV01", false), wrong_start("H264", true), wrong_start("VP90", true)), (None, None, None));
+    fn vp9_and_av1_begin_where_they_should() {
+        let films: [(&str, &[u8]); 2] = [("vp9", include_bytes!("../test/vp9.webm")), ("av1", include_bytes!("../test/av1.webm"))];
+        for (name, film) in films {
+            let dir = std::env::temp_dir().join(format!("smooth-cut-{}-{name}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let source = dir.join("film.webm");
+            std::fs::write(&source, film).unwrap();
+            let files = || std::fs::read_dir(&dir).unwrap().count();
+            // Not every Windows can play these.
+            if recode::tests::watch(&source, 30).is_err() {
+                eprintln!("{name}: no decoder");
+                let _ = std::fs::remove_dir_all(&dir);
+                continue;
+            }
+            let job = |from, to| Job { source: source.to_string_lossy().into_owned(), from, to, what: What::Video, turn: 0, limit: None, exact: true, mute: false };
+            // In the middle before and after a whole picture, on one, and up to the end.
+            for (from, to, first, last) in [(0.45, 1.9, 13, 56), (1.1, 2.0, 33, 59), (40.0 / 30.0, 2.0, 40, 59), (1.42, 0.0, 42, 70)] {
+                let at = std::cell::Cell::new(0.0);
+                let tell = |p| {
+                    if let Progress::At(v) = p {
+                        at.set(v)
+                    }
+                };
+                let Ok(new) = work(&job(from, to), &AtomicBool::new(false), &tell) else { panic!("{name} {from}: no file") };
+                assert!(at.get() > 0.9 && files() == 2, "{name} {from}: {} {}", at.get(), files());
+                let (pictures, tone) = recode::tests::watch(&new, 30).unwrap();
+                assert_eq!(pictures.len(), last - first + 1, "{name} {from}");
+                for (i, (at, bright)) in pictures.iter().enumerate() {
+                    assert!((at - i as f64 / 30.0).abs() < 0.003 && (bright - (16 + 3 * (first + i)) as f64).abs() < 2.0, "{name} {from}: {i} {at} {bright}");
+                }
+                let hoped = 1.5 - first as f64 / 30.0;
+                assert!((tone.unwrap() - hoped).abs() < 0.02, "{name} {from}: {tone:?} {hoped}");
+                std::fs::remove_file(new).unwrap();
+            }
+            // Called off on the way, nothing is left behind.
+            let stop = AtomicBool::new(false);
+            let tell = |p| {
+                if matches!(p, Progress::At(v) if v > 0.3) {
+                    stop.store(true, Ordering::Release)
+                }
+            };
+            assert!(matches!(work(&job(0.5, 2.0), &stop, &tell), Err(Stop::Cancelled)) && files() == 1, "{name}");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
     }
 }
