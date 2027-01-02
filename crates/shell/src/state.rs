@@ -440,6 +440,8 @@ pub struct State {
     pub towns_for: String,
     pub events: Vec<Event>,
     pub own: Vec<OwnEvent>,
+    /// The day the lists were last tidied up.
+    pub tidied: Option<Date>,
     pub todos: Vec<Todo>,
     pub stash: Stash,
     pub screen: ScreenTime,
@@ -534,6 +536,7 @@ impl State {
             towns_for: String::new(),
             events: vec![],
             own: vec![],
+            tidied: None,
             todos: vec![],
             stash: Default::default(),
             screen: Default::default(),
@@ -718,6 +721,19 @@ impl State {
         v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
         v
     }
+    /// To-dos ticked off before today have done their duty. Once a day: what is ticked off now stays to be seen
+    /// until tomorrow. Returns whether to-dos and own events have gone.
+    pub fn tidy(&mut self) -> (bool, bool) {
+        let today = self.today();
+        if self.tidied.replace(today) == Some(today) {
+            return (false, false);
+        }
+        let (todos, own) = (self.todos.len(), self.own.len());
+        self.todos.retain(|t| !(t.done && t.day < today));
+        let old = self.now - 90 * 86400;
+        self.own.retain(|e| e.start > old);
+        (self.todos.len() < todos, self.own.len() < own)
+    }
     pub fn unread(&self) -> usize {
         self.notes.len()
     }
@@ -778,6 +794,24 @@ mod tests {
         st.own = vec![OwnEvent { title: "Birthday".into(), start: d.add(1).at(0) }];
         st.now = d.at(23 * 60 + 30);
         assert_eq!(next(&st), "");
+    }
+    #[test]
+    fn what_is_done_goes_with_the_day() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, german: false, accent: None });
+        let d = Date::new(2026, 5, 14);
+        let todo = |text: &str, done, day| Todo { text: text.into(), done, day };
+        let left = |st: &State| st.todos.iter().map(|t| t.text.as_str()).collect::<Vec<_>>().join(" ");
+        st.now = d.at(23 * 60 + 59);
+        st.todos = vec![todo("old", true, d.add(-1)), todo("a", true, d), todo("b", false, d.add(-1)), todo("c", false, d)];
+        st.own = vec![OwnEvent { title: "x".into(), start: d.add(-100).at(600) }, OwnEvent { title: "y".into(), start: d.at(600) }];
+        assert_eq!((st.tidy(), left(&st).as_str(), st.own.len()), ((true, true), "a b c", 1));
+        // Ticked off today, though it is from yesterday.
+        st.todos[1].done = true;
+        st.now += 30;
+        assert_eq!((st.tidy(), left(&st).as_str()), ((false, false), "a b c"));
+        // Midnight, or the morning after a night asleep.
+        st.now = d.add(1).at(7 * 60);
+        assert_eq!((st.tidy(), left(&st).as_str()), ((true, false), "c"));
     }
     #[test]
     fn a_holiday_lasts_all_day() {

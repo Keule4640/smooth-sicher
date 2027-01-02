@@ -767,11 +767,14 @@ impl App {
         }
     }
 
-    /// To-dos ticked off before today have done their duty.
+    /// At the start, and when a new day has begun.
     pub fn tidy(&mut self) {
-        let today = self.st.today();
-        self.st.todos.retain(|t| !(t.done && t.day < today));
-        let old = self.st.now - 90 * 86400;
-        self.st.own.retain(|e| e.start > old);
+        let (todos, own) = self.st.tidy();
+        if todos {
+            self.todos_changed();
+        }
+        if own {
+            self.events_changed();
+        }
     }
 }
