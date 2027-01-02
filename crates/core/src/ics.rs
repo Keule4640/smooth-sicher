@@ -245,7 +245,8 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
 /// The times are by the clocks the rule goes by, and `to_local` turns UTC seconds into those.
 fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i64, push: &mut dyn FnMut(i64)) {
     let get = |k: &str| rule.split(';').find_map(|p| p.split_once('=').filter(|x| x.0 == k).map(|x| x.1));
-    let step = get("INTERVAL").and_then(|v| v.parse::<i64>().ok()).unwrap_or(1).max(1);
+    // Further apart than anybody lives, and near enough to count with.
+    let step = get("INTERVAL").and_then(|v| v.parse::<i64>().ok()).unwrap_or(1).clamp(1, 20_000);
     let mut left = get("COUNT").and_then(|v| v.parse::<i64>().ok()).unwrap_or(i64::MAX);
     let until = get("UNTIL").and_then(|v| stamp(v, to_local)).map(|(t, day)| if day { t + DAY - 1 } else { t }).unwrap_or(i64::MAX);
     let (d0, tod) = (Date::of(start), start.rem_euclid(DAY));
@@ -515,5 +516,14 @@ mod tests {
         assert_eq!(unescape(r"\\\\server\\neu"), r"\\server\neu");
         assert_eq!(unescape(r" a\, b\; c\nd\Ne\\\, "), r"a, b; c d e\,");
         assert_eq!((unescape(r"C:\x"), unescape("ą\\")), (r"C:\x".into(), "ą\\".into()), "what means nothing stays");
+    }
+    #[test]
+    fn steps_without_end_come_once() {
+        for step in ["9223372036854775807", "4611686018427387904", "2147483647"] {
+            for freq in ["DAILY", "WEEKLY", "WEEKLY;BYDAY=TH", "MONTHLY", "YEARLY", "YEARLY;BYMONTH=12"] {
+                let r = list(&format!("BEGIN:VEVENT\nDTSTART:20261224T090000\nRRULE:FREQ={freq};INTERVAL={step}\nEND:VEVENT"), Date::new(2026, 12, 24), 5);
+                assert_eq!(r.len(), 1, "{freq} {step}");
+            }
+        }
     }
 }
