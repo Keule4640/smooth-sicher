@@ -433,6 +433,8 @@ pub struct State {
 
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
+    /// What was typed to find them.
+    pub towns_for: String,
     pub events: Vec<Event>,
     pub own: Vec<OwnEvent>,
     pub todos: Vec<Todo>,
@@ -526,6 +528,7 @@ impl State {
             tray: vec![],
             weather: None,
             towns: vec![],
+            towns_for: String::new(),
             events: vec![],
             own: vec![],
             todos: vec![],
@@ -571,6 +574,10 @@ impl State {
     }
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())
+    }
+    /// The best town for what is typed now.
+    pub fn town(&self) -> Option<&Town> {
+        self.towns.first().filter(|_| self.draft(Field::Town).trim() == self.towns_for)
     }
     /// Which of the listed clips to begin with: the one copied last. Those kept for good stand above
     /// it. In a search the best is always the first.
@@ -713,6 +720,18 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn enter_never_takes_a_town_from_before() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, german: false, accent: None });
+        st.towns = vec![Town { name: "Hamburg".into(), region: String::new(), lat: 53.6, lon: 10.0 }];
+        st.towns_for = "Hamb".into();
+        st.drafts.insert(Field::Town, TextBox::new("Hamb "));
+        assert_eq!(st.town().map(|t| t.name.as_str()), Some("Hamburg"));
+        st.drafts.insert(Field::Town, TextBox::new("Köln"));
+        assert!(st.town().is_none());
+        st.drafts.insert(Field::Town, TextBox::new(""));
+        assert!(st.town().is_none());
+    }
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, german: false, accent: None });

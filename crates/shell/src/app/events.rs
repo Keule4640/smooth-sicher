@@ -355,9 +355,11 @@ impl App {
                 // Perhaps there is no network yet.
                 None => self.later(Tick::Weather, 60_000),
             },
-            Msg::Towns(v) => {
-                st.towns = v;
-                self.dirty |= topic::VIEW;
+            Msg::Towns(q, v) => {
+                if st.draft(Field::Town).trim() == q {
+                    (st.towns, st.towns_for) = (v, q);
+                    self.dirty |= topic::VIEW;
+                }
             }
             Msg::Events(v) => {
                 st.events = v;

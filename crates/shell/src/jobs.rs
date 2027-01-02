@@ -54,7 +54,8 @@ pub enum Msg {
     Recent(Vec<(String, String)>),
     Files(String, Vec<os::files::Hit>),
     Weather(Option<Weather>),
-    Towns(Vec<Town>),
+    /// What was typed, and the towns of that name.
+    Towns(String, Vec<Town>),
     Events(Vec<Event>),
     Github(Vec<(Date, u8, u32)>),
     Limits(Vec<Plan>, Found),
@@ -325,7 +326,7 @@ pub fn weather(link: &Link, t: &Town) {
     let link = link.clone();
     thread("weather", move || link.send(Msg::Weather(os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))));
 }
-pub fn towns(link: &Link, name: &str) {
+pub fn towns(link: &Link, name: String) {
     let lang = if smooth_core::i18n::polish() {
         "pl"
     } else if smooth_core::i18n::german() {
@@ -333,9 +334,12 @@ pub fn towns(link: &Link, name: &str) {
     } else {
         "en"
     };
-    let url = format!("https://geocoding-api.open-meteo.com/v1/search?count=6&language={lang}&name={}", smooth_core::search::encode(name));
+    let url = format!("https://geocoding-api.open-meteo.com/v1/search?count=6&language={lang}&name={}", smooth_core::search::encode(&name));
     let link = link.clone();
-    thread("towns", move || link.send(Msg::Towns(os::web::get(&url).map(|j| feeds::towns(&j)).unwrap_or_default())));
+    thread("towns", move || {
+        let v = os::web::get(&url).map(|j| feeds::towns(&j)).unwrap_or_default();
+        link.send(Msg::Towns(name, v));
+    });
 }
 /// Calendars from last year to next year; a calendar that cannot be fetched keeps its last copy.
 pub fn calendars(link: &Link, urls: Vec<String>) {
