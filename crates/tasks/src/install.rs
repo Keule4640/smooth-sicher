@@ -14,7 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const REMOVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\SmoothTaskManager";
 pub const EXE: &str = "smooth-tasks.exe";
 /// Between the name of a file that had to make way and a number.
-const OLD: &str = ".old-";
+pub const OLD: &str = ".old-";
 
 fn wrong(m: impl std::fmt::Display) -> Error {
     Error::new(E_FAIL, m.to_string())

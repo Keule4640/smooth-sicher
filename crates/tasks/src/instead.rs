@@ -88,11 +88,25 @@ pub fn set(on: bool) -> Result<()> {
         }
     }
     if std::fs::remove_file(&exe).is_err() && exe.exists() {
-        // It still runs.
-        let _ = unsafe { MoveFileExW(&HSTRING::from(exe.as_os_str()), None, MOVEFILE_DELAY_UNTIL_REBOOT) };
+        // It still runs. Under its own name it would also be deleted if it was switched on again before the restart.
+        let old = exe.with_extension(format!("exe{}{}", install::OLD, util::now()));
+        let gone = if std::fs::rename(&exe, &old).is_ok() { old } else { exe.clone() };
+        let _ = unsafe { MoveFileExW(&HSTRING::from(gone.as_os_str()), None, MOVEFILE_DELAY_UNTIL_REBOOT) };
     }
     if let Some(d) = exe.parent() {
         let _ = std::fs::remove_dir(d);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn smooth_lets_the_task_manager_do_it() {
+        let there = PathBuf::from(r"C:\Programs\Smooth Task Manager\smooth-tasks.exe");
+        let who = |me: &str| doer(me.into(), there.clone());
+        assert_eq!(who(r"C:\Programs\Smooth\smooth.exe"), there);
+        assert_eq!(who(r"D:\Smooth-Tasks (1).exe"), PathBuf::from(r"D:\Smooth-Tasks (1).exe"));
+    }
 }
