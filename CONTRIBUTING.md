@@ -5,6 +5,7 @@ Start with [docs/DESIGN.md](docs/DESIGN.md); it is short and says which rules mu
 ## Building
 
 [Rust](https://rustup.rs) and the Visual Studio C++ build tools are all that is needed.
+Which version of Rust is in `rust-toolchain.toml`; `rustup` fetches it by itself the first time.
 
 ```
 cargo build -p smooth-shell --profile fast     builds in seconds, runs like the release
@@ -45,7 +46,7 @@ public half is in `crates/core/src/release.rs`. The private half never comes nea
 1. Write a section `## x.y.z` at the top of [CHANGELOG.md](CHANGELOG.md). It is the text of the release and what people read before they update.
    Use headings, lists and plain sentences; the program shows nothing else.
 2. Set the same version in `Cargo.toml`, and run `cargo check` so that `Cargo.lock` follows. Commit, push to `main`, and wait for the tests.
-3. Build on Linux with `tools/build-release.sh`. It needs the Rust target `x86_64-pc-windows-gnu`, `cargo-zigbuild` with zig, and
+3. Build on Linux with `tools/build-release.sh`. It needs the Rust target `x86_64-pc-windows-gnu` (`rustup target add` inside this folder, again after each new version of Rust), `cargo-zigbuild` with zig, and
    `x86_64-w64-mingw32-windres`. The order matters: first the equalizer library, then the program that contains it. The script does both, keeps the
    folders of your computer out of them, and prints where they are. Try the program on Windows, alone in a folder.
 4. Sign it. This needs Python with `cryptography`, and writes `smooth.exe`, `notes.md` and `version.txt`:
