@@ -728,7 +728,8 @@ impl App {
         self.say(&format!("{what} {why}"));
     }
     fn choose(&mut self, p: Option<Pick>) {
-        self.s.pick = p;
+        // A menu belongs to what was chosen before.
+        (self.s.pick, self.s.menu) = (p, None);
         self.dirty = true;
     }
     fn filtered(&mut self) {
@@ -1073,5 +1074,25 @@ mod tests {
         s.filter = x.id().to_string();
         s.arrange();
         assert_eq!((s.entries()[0].0, s.picked()), ("Task beenden", vec![x.id()]));
+    }
+    /// With its window, which is never shown. None where Windows cannot draw one.
+    fn app(tab: Tab) -> Option<App> {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        std::mem::forget(queue().ok()?);
+        ONCE.call_once(|| unsafe {
+            let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: GetModuleHandleW(None).unwrap().into(), lpszClassName: CLASS, ..Default::default() };
+            assert!(RegisterClassW(&wc) != 0);
+        });
+        let mut a = App::new().ok()?;
+        a.s = page(tab);
+        Some(a)
+    }
+    #[test]
+    fn a_menu_closes_when_something_else_is_chosen() {
+        let Some(mut a) = app(Tab::Details) else { return };
+        a.s.pick = a.s.pick_of(a.s.rows[1]);
+        a.s.menu = Some(Menu { at: (0.0, 0.0), now: None, entries: a.s.entries() });
+        a.key(VK_DOWN);
+        assert!(a.s.picked_row() == Some(2) && a.s.menu.is_none());
     }
 }
