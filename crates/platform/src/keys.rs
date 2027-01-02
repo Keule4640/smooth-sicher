@@ -35,7 +35,8 @@ pub static WIN: AtomicBool = AtomicBool::new(false);
 pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
 pub static VOLUME: AtomicBool = AtomicBool::new(false);
 pub static CLIPS: AtomicBool = AtomicBool::new(false);
-/// Set by the shell while the window switcher is open.
+/// The window switcher is open. The hook sets it and, when Alt is let go, clears it: by the time the shell gets to that, Alt+Tab
+/// may have been pressed again. The shell clears it when something else ends the switcher.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
 /// When keys for a screenshot were pressed last, in milliseconds since the start of Windows; 0 for never.
@@ -119,6 +120,13 @@ impl Machine {
             for (k, down) in self.down.iter_mut().enumerate().filter(|k| *k.1) {
                 *down = held(VIRTUAL_KEY(k as u16));
             }
+        }
+    }
+    /// Windows holds this key down, whatever we remember: the release we kept it for was lost, and it has been pressed since where
+    /// we could not see it. So this release belongs to Windows, or the key would stay down.
+    fn known(&mut self, vk: u16, down: bool, held: impl Fn(VIRTUAL_KEY) -> bool) {
+        if !down && held(VIRTUAL_KEY(vk)) {
+            self.eaten[vk as usize & 255] = false;
         }
     }
     /// A release has to go where the press went. If Windows saw one and not the other, the key
@@ -223,6 +231,15 @@ impl Machine {
     }
 }
 
+/// Whether the switcher is open once the shell has been sent this. The next key already goes by it.
+fn switching(now: bool, key: Key) -> bool {
+    match key {
+        Key::Switch(_) => true,
+        Key::SwitchDone => false,
+        _ => now,
+    }
+}
+
 thread_local! {
     static STATE: RefCell<(Machine, Option<Post<Key>>)> = RefCell::new((Machine::default(), None));
 }
@@ -270,6 +287,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         SNIP.store(GetTickCount64(), Relaxed);
                     }
                     m.fresh(k.vkCode as u16, down, held);
+                    m.known(k.vkCode as u16, down, held);
                     m.agree(k.vkCode as u16, Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) });
                     if on.switching && !m.alt && !held(VK_MENU) {
                         // Alt was released where we could not see it.
@@ -280,9 +298,10 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     }
                     let v = m.step(k.vkCode as u16, down, &on);
                     if let (Some(key), Some(p)) = (v.key, post.as_ref()) {
-                        // Before the shell gets to it, so the next key already goes to the switcher.
-                        if matches!(key, Key::Switch(_)) {
-                            SWITCHING.store(true, Relaxed);
+                        // Before the shell gets to it.
+                        let now = SWITCHING.load(Relaxed);
+                        if switching(now, key) != now {
+                            SWITCHING.store(!now, Relaxed);
                         }
                         p(key);
                     }
@@ -399,6 +418,26 @@ mod tests {
         assert_eq!(v[2], Verdict { swallow: false, mask: true, key: Some(Key::SwitchDone) });
     }
     #[test]
+    fn alt_tab_twice_before_the_shell_gets_to_it() {
+        let (mut m, mut open, mut sent) = (Machine::default(), false, vec![]);
+        let twice = [(ALT, true), (TAB, true), (TAB, false), (ALT, false)].repeat(2);
+        for (vk, down) in twice {
+            let v = m.step(vk, down, &On { switching: open, ..ALL });
+            assert_eq!(v.swallow, vk == TAB);
+            if let Some(k) = v.key {
+                open = switching(open, k);
+                sent.push(k);
+            }
+        }
+        assert_eq!(sent, [Key::Switch(false), Key::SwitchDone].repeat(2));
+        assert!(!open);
+        // With the switcher closed, letting go of Alt says nothing, and keys are typed.
+        let v = run(&mut m, &On { switching: open, ..ALL }, &[(0x31, true), (0x31, false), (ALT, true), (ALT, false)]);
+        assert!(v.iter().all(|v| *v == Verdict::default()));
+        // What is typed into it leaves it open.
+        assert!(switching(true, Key::SwitchKey(0x31)) && !switching(false, Key::Win));
+    }
+    #[test]
     fn releases_follow_their_presses() {
         const CTRL: u16 = VK_LCONTROL.0;
         const W: u16 = 0x57;
@@ -433,6 +472,7 @@ mod tests {
     fn heard(m: &mut Machine, held: &[u16], key: (u16, bool)) -> Verdict {
         let is = |v: VIRTUAL_KEY| held.contains(&v.0);
         m.fresh(key.0, key.1, is);
+        m.known(key.0, key.1, is);
         m.agree(key.0, Held { win: is(VK_LWIN) || is(VK_RWIN), alt: is(VK_LMENU), shift: is(VK_LSHIFT), ctrl: is(VK_LCONTROL) });
         m.step(key.0, key.1, &ALL)
     }
@@ -450,6 +490,24 @@ mod tests {
         run(&mut m, &ALL, &[(LWIN, true), (0x33, true)]);
         heard(&mut m, &[], (LWIN, true));
         assert_eq!(heard(&mut m, &[LWIN], (0x33, true)), Verdict { swallow: true, mask: false, key: Some(Key::App(2, false)) });
+        assert!(heard(&mut m, &[LWIN], (0x33, false)).swallow);
+    }
+    #[test]
+    fn no_key_stays_down_after_a_window_of_an_administrator() {
+        let mut m = Machine::default();
+        // Win+3 brings it up, and both are let go where we cannot see it.
+        heard(&mut m, &[], (LWIN, true));
+        assert!(heard(&mut m, &[LWIN], (0x33, true)).swallow);
+        // There 3 is pressed, and let go in an ordinary window. Windows saw it go down.
+        assert_eq!(heard(&mut m, &[0x33], (0x33, false)), Verdict::default());
+        // The same while it repeats here first.
+        heard(&mut m, &[], (LWIN, true));
+        heard(&mut m, &[LWIN], (0x33, true));
+        heard(&mut m, &[0x33], (0x33, true));
+        assert!(!heard(&mut m, &[0x33], (0x33, false)).swallow);
+        // A press that Windows never saw keeps its release to itself.
+        heard(&mut m, &[], (LWIN, true));
+        heard(&mut m, &[LWIN], (0x33, true));
         assert!(heard(&mut m, &[LWIN], (0x33, false)).swallow);
     }
     #[test]

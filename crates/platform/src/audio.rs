@@ -7,7 +7,7 @@ use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::time::Duration;
 use windows::core::*;
 use windows::Win32::Devices::Properties::DEVPKEY_Device_FriendlyName;
-use windows::Win32::Foundation::PROPERTYKEY;
+use windows::Win32::Foundation::{ERROR_NOT_FOUND, PROPERTYKEY};
 use windows::Win32::Media::Audio::Endpoints::*;
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::*;
@@ -152,12 +152,22 @@ fn sessions(d: &IMMDevice) -> Vec<Session> {
     out
 }
 
+/// How long to wait before looking again without being told to; `None` until something happens. `lost`: how often in a row the
+/// output did not answer. The sound service is back within seconds, or it stays away, and then nobody keeps knocking.
+fn pause(watch: bool, lost: u32) -> Option<Duration> {
+    match lost {
+        _ if watch => Some(Duration::from_millis(900)),
+        1..=20 => Some(Duration::from_millis(1500)),
+        _ => None,
+    }
+}
+
 /// Runs until the sender is dropped.
 pub fn start(post: Post<Sound>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     let own = tx.clone();
     crate::util::thread("sound", move || unsafe {
-        let Ok(e) = enumerator() else { return };
+        let Ok(mut e) = enumerator() else { return };
         let tell = own.clone();
         let on_volume: IAudioEndpointVolumeCallback = Listener::new(move || drop(tell.send(Cmd::Refresh))).into();
         let on_device: IMMNotificationClient = Listener::new(move || drop(own.send(Cmd::Refresh))).into();
@@ -165,11 +175,25 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
         let mut open: Option<(IMMDevice, IAudioEndpointVolume, String)> = None;
         let mut last = Sound::default();
         let mut watch = false;
+        let mut lost = 0u32;
         let mut next = Cmd::Refresh;
         // Taken from the queue, but not yet its turn.
         let mut kept = None;
         loop {
-            let current = e.GetDefaultAudioEndpoint(eRender, eMultimedia).ok();
+            // When the sound service has been started anew, the output is still the same, but what we hold of it is dead. Windows
+            // does not say so, and what it was asked to tell us it has forgotten.
+            if lost > 0 || open.as_ref().is_some_and(|o| o.1.GetMasterVolumeLevelScalar().is_err()) {
+                open = None;
+                if let Ok(new) = enumerator() {
+                    let _ = e.UnregisterEndpointNotificationCallback(&on_device);
+                    let _ = new.RegisterEndpointNotificationCallback(&on_device);
+                    e = new;
+                }
+            }
+            let current = e.GetDefaultAudioEndpoint(eRender, eMultimedia);
+            // Having no output at all is an answer too.
+            let silent = current.as_ref().is_err_and(|e| e.code() != ERROR_NOT_FOUND.to_hresult());
+            let current = current.ok();
             let id = current.as_ref().and_then(|d| d.GetId().ok()).map(take).unwrap_or_default();
             if open.as_ref().map_or("", |o| o.2.as_str()) != id {
                 if let Some(o) = open.take() {
@@ -182,6 +206,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                     }
                 }
             }
+            lost = if silent || open.is_none() && !id.is_empty() { lost.saturating_add(1) } else { 0 };
             if let Some((d, v, _)) = &open {
                 match &next {
                     Cmd::Volume(x) => {
@@ -238,7 +263,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
             }
             next = match kept.take() {
                 Some(c) => c,
-                None => match if watch { rx.recv_timeout(Duration::from_millis(900)) } else { rx.recv().map_err(|_| RecvTimeoutError::Disconnected) } {
+                None => match pause(watch, lost).map_or_else(|| rx.recv().map_err(|_| RecvTimeoutError::Disconnected), |t| rx.recv_timeout(t)) {
                     Ok(c) => c,
                     Err(RecvTimeoutError::Timeout) => Cmd::Refresh,
                     Err(_) => break,
@@ -476,6 +501,15 @@ fn fft(re: &mut [f32], im: &mut [f32]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn nobody_looks_for_the_sound_service_for_ever() {
+        assert_eq!(pause(false, 0), None, "nothing runs when nothing happens");
+        let waited: Duration = (1..).map_while(|lost| pause(false, lost)).sum();
+        assert_eq!(waited, Duration::from_secs(30));
+        assert_eq!(pause(false, u32::MAX), None);
+        // While somebody looks at the list it is kept fresh as ever.
+        assert!([0, 1, 21].iter().all(|lost| pause(true, *lost) == Some(Duration::from_millis(900))));
+    }
     #[test]
     fn a_tone_lights_up_its_band() {
         for (hz, band) in [(90.0, 0), (250.0, 1), (700.0, 2), (2000.0, 3), (6000.0, 4)] {

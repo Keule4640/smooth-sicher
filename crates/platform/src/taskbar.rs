@@ -92,26 +92,50 @@ pub fn finish(time: Duration) -> bool {
     }
 }
 
+/// To be hidden as soon as there is one.
+static WANTED: AtomicBool = AtomicBool::new(false);
 /// It is being given back, so nobody may hide it again.
 static RETURNED: AtomicBool = AtomicBool::new(false);
 
 pub fn hidden() -> bool {
     note().exists()
 }
+/// What to do about a taskbar that is to go.
+#[derive(Debug, PartialEq)]
+enum Plan {
+    /// This is how it was. To be written down before anything else.
+    Note(u32),
+    /// That is known already.
+    Cover,
+    /// Without Explorer nobody knows how it was, and there is nothing to hide.
+    Wait,
+}
+fn plan(noted: bool, there: bool, state: impl FnOnce() -> u32) -> Plan {
+    match (noted, there) {
+        (true, _) => Plan::Cover,
+        (false, true) => Plan::Note(state()),
+        (false, false) => Plan::Wait,
+    }
+}
 pub fn hide() {
-    ask(|| {
-        let state = (!hidden()).then(|| unsafe { SHAppBarMessage(ABM_GETSTATE, &mut data(HWND::default())) } as u32);
-        if state.is_some_and(|s| smooth_core::store::write_atomic(&note(), s.to_string().as_bytes()).is_err()) {
-            return;
-        }
-        RETURNED.store(false, SeqCst);
-        // Out of sight first: that needs no answer.
+    ask(hide_now);
+}
+fn hide_now() {
+    let plan = plan(hidden(), !explorer_bars().is_empty(), || unsafe { SHAppBarMessage(ABM_GETSTATE, &mut data(HWND::default())) } as u32);
+    // `cover_again` comes back to it. Nothing has been changed yet, so nothing has to be put back either.
+    WANTED.store(plan == Plan::Wait, SeqCst);
+    match plan {
+        Plan::Wait => return RETURNED.store(false, SeqCst),
+        Plan::Note(s) if smooth_core::store::write_atomic(&note(), s.to_string().as_bytes()).is_err() => return,
+        _ => {}
+    }
+    RETURNED.store(false, SeqCst);
+    // Out of sight first: that needs no answer.
+    cover();
+    if plan != Plan::Cover {
+        set_state(ABS_AUTOHIDE);
         cover();
-        if state.is_some() {
-            set_state(ABS_AUTOHIDE);
-            cover();
-        }
-    });
+    }
 }
 /// Hide what Explorer has shown again.
 pub fn cover() {
@@ -137,6 +161,9 @@ pub fn cover_again() {
         } else if hidden() {
             set_state(ABS_AUTOHIDE);
             cover();
+        } else if WANTED.load(SeqCst) {
+            // There was none when it was to be hidden.
+            hide_now();
         }
     });
 }
@@ -149,6 +176,7 @@ pub fn give_back(time: Duration) {
 }
 /// Put everything back. Safe to call at any time, from any process, but it waits for Explorer.
 pub fn restore() {
+    WANTED.store(false, SeqCst);
     let Ok(t) = std::fs::read_to_string(note()) else { return };
     // Also when there is none right now: the next one must not be hidden.
     RETURNED.store(true, SeqCst);
@@ -256,6 +284,16 @@ pub fn place(args: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn without_explorer_nothing_is_noted() {
+        // It would answer 0, and that would be taken for how the taskbar was.
+        assert_eq!(plan(false, false, || panic!("nobody is there to be asked")), Plan::Wait);
+        assert_eq!(plan(false, true, || ABS_AUTOHIDE), Plan::Note(ABS_AUTOHIDE));
+        // An old note is the truth, whoever is there.
+        for there in [false, true] {
+            assert_eq!(plan(true, there, || panic!("known already")), Plan::Cover);
+        }
+    }
     #[test]
     fn nobody_waits_for_an_explorer_that_does_not_answer() {
         let (tx, rx) = channel::<()>();

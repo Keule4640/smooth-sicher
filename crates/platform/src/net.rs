@@ -53,8 +53,8 @@ pub enum Cmd {
     WifiPower(bool),
     BluetoothPower(bool),
     Connect(String, Option<String>),
-    /// See whether joining this network has worked; so many looks are left.
-    Check(String, u8),
+    /// See whether an attempt to join a network has worked, by its number; so many looks are left.
+    Check(u32, u8),
     Disconnect,
 }
 
@@ -75,6 +75,45 @@ fn status(n: &mut Net) {
     n.wireless = p.IsWlanConnectionProfile().unwrap_or(false);
     n.name = p.ProfileName().map(|s| s.to_string()).unwrap_or_default();
     n.bars = p.GetSignalBars().and_then(|b| b.Value()).unwrap_or(4).min(4);
+}
+
+/// The network somebody wants to be in, and the passwords nobody knows to be right yet.
+#[derive(Default)]
+struct Joining {
+    /// Counts the attempts. A look that belongs to an earlier one says nothing any more.
+    turn: u32,
+    ssid: String,
+    /// Saved with a password that has not worked so far. If another network is chosen meanwhile it stays, as it may be right.
+    /// The next attempt shows, and then a wrong one goes, or nobody would be asked for the right one.
+    unproven: Vec<String>,
+}
+impl Joining {
+    /// An attempt has begun; `new` with a password just typed. The number to look for, if there is something to find out.
+    fn begin(&mut self, ssid: &str, new: bool) -> Option<u32> {
+        self.stop();
+        self.ssid = ssid.into();
+        if new && !self.unproven.iter().any(|s| s == ssid) {
+            self.unproven.push(ssid.into());
+        }
+        self.unproven.iter().any(|s| s == ssid).then_some(self.turn)
+    }
+    /// Nobody waits for it any more.
+    fn stop(&mut self) {
+        self.turn = self.turn.wrapping_add(1);
+    }
+    /// The network this look is for, unless something else was wanted since.
+    fn wanted(&self, turn: u32) -> Option<&str> {
+        (turn == self.turn).then_some(&self.ssid)
+    }
+    /// In this network, so the password is right.
+    fn proven(&mut self, ssid: &str) {
+        self.unproven.retain(|s| s != ssid);
+    }
+    /// It has not worked, and the password goes.
+    fn give_up(&mut self) {
+        self.stop();
+        self.unproven.retain(|s| *s != self.ssid);
+    }
 }
 
 struct Wlan {
@@ -102,13 +141,17 @@ impl Wlan {
         }
     }
     fn list(&self) -> std::result::Result<Vec<Wifi>, u32> {
+        Ok(self.seen()?.into_iter().map(|s| s.0).collect())
+    }
+    /// The networks, and whether Windows would join each with WPA3. It would also where WPA2 is offered beside it.
+    fn seen(&self) -> std::result::Result<Vec<(Wifi, bool)>, u32> {
         unsafe {
             let mut l = std::ptr::null_mut();
             let r = WlanGetAvailableNetworkList(self.handle, &self.interface, 0, None, &mut l);
             if r != 0 || l.is_null() {
                 return Err(r);
             }
-            let mut out: Vec<Wifi> = vec![];
+            let mut out: Vec<(Wifi, bool)> = vec![];
             for n in std::slice::from_raw_parts((*l).Network.as_ptr(), (*l).dwNumberOfItems as usize) {
                 let s = &n.dot11Ssid;
                 let ssid = String::from_utf8_lossy(&s.ucSSID[..(s.uSSIDLength as usize).min(32)]).into_owned();
@@ -123,8 +166,10 @@ impl Wlan {
                     connected: n.dwFlags & 1 != 0,
                     profile: crate::util::text(&n.strProfileName),
                 };
-                match out.iter_mut().find(|o| o.ssid == w.ssid) {
-                    Some(o) => {
+                let sae = n.dot11DefaultAuthAlgorithm == DOT11_AUTH_ALGO_WPA3_SAE;
+                match out.iter_mut().find(|o| o.0.ssid == w.ssid) {
+                    Some((o, all)) => {
+                        *all &= sae;
                         o.signal = o.signal.max(w.signal);
                         o.known |= w.known;
                         // Two different ones can have the same name. Better to ask for a password in vain.
@@ -134,31 +179,51 @@ impl Wlan {
                         }
                         o.connected |= w.connected;
                     }
-                    None => out.push(w),
+                    None => out.push((w, sae)),
                 }
             }
             WlanFreeMemory(l as _);
-            out.sort_by_key(|w| (!w.connected, !w.known, std::cmp::Reverse(w.signal)));
+            out.sort_by_key(|(w, _)| (!w.connected, !w.known, std::cmp::Reverse(w.signal)));
             Ok(out)
         }
     }
-    /// `true` when a new password is being tried.
+    /// Whether one of the stations with this name takes the older way, WPA2, as well.
+    fn takes_wpa2(&self, ssid: &str) -> bool {
+        let mut name = DOT11_SSID { uSSIDLength: ssid.len().min(32) as u32, ..Default::default() };
+        for (to, from) in name.ucSSID.iter_mut().zip(ssid.bytes()) {
+            *to = from;
+        }
+        unsafe {
+            let mut l = std::ptr::null_mut();
+            if WlanGetNetworkBssList(self.handle, &self.interface, Some(&name), dot11_BSS_type_infrastructure, true, None, &mut l) != 0 || l.is_null() {
+                return false;
+            }
+            let first = (*l).wlanBssEntries.as_ptr();
+            let found = (0..(*l).dwNumberOfItems as usize).any(|i| {
+                let e = first.add(i);
+                wpa2(std::slice::from_raw_parts((e as *const u8).add((*e).ulIeOffset as usize), (*e).ulIeSize as usize))
+            });
+            WlanFreeMemory(l as _);
+            found
+        }
+    }
+    /// `false` when there was nothing to try.
     fn connect(&self, ssid: &str, password: Option<&str>) -> bool {
-        let list = self.list().unwrap_or_default();
+        let list = self.seen().unwrap_or_default();
         // Gone since the list was shown.
-        let Some(w) = list.iter().find(|w| w.ssid == ssid) else { return false };
+        let Some((w, sae)) = list.iter().find(|w| w.0.ssid == ssid) else { return false };
         let save = |xml: String, replace: bool| unsafe {
             let mut why = 0;
             WlanSetProfile(self.handle, &self.interface, 0, &HSTRING::from(xml), None, replace, None, &mut why);
         };
         let name = match password {
             Some(p) => {
-                save(profile(ssid, p), true);
+                save(profile(ssid, p, *sae && !self.takes_wpa2(ssid)), true);
                 ssid
             }
             None if w.known => &w.profile,
             None if !w.secure => {
-                save(profile(ssid, ""), false);
+                save(profile(ssid, "", false), false);
                 ssid
             }
             None => return false,
@@ -166,7 +231,7 @@ impl Wlan {
         let name = HSTRING::from(name);
         let c = WLAN_CONNECTION_PARAMETERS { wlanConnectionMode: wlan_connection_mode_profile, strProfile: PCWSTR(name.as_ptr()), dot11BssType: dot11_BSS_type_any, ..Default::default() };
         unsafe { WlanConnect(self.handle, &self.interface, &c, None) };
-        password.is_some()
+        true
     }
     fn forget(&self, profile: &str) {
         unsafe {
@@ -181,12 +246,32 @@ impl Drop for Wlan {
         }
     }
 }
-fn profile(ssid: &str, password: &str) -> String {
+/// Whether a station that says this about itself lets somebody in with a WPA2 password. What it says is a row of pieces: kind,
+/// length, content. The one of kind 48 names the ciphers and then the ways to log in, each as three bytes for who has defined
+/// it and one for which.
+fn wpa2(mut says: &[u8]) -> bool {
+    while let [kind, len, rest @ ..] = says {
+        let Some((piece, next)) = rest.split_at_checked(*len as usize) else { return false };
+        says = next;
+        let count = |at: usize| piece.get(at..at + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize);
+        // Version and group cipher, the pairwise ciphers, the ways to log in.
+        let Some(ways) = (*kind == 48).then(|| count(6)).flatten().map(|n| 8 + n * 4) else { continue };
+        let all = piece.get(ways + 2..).unwrap_or_default().as_chunks::<4>().0;
+        // With a password: as ever, while changing stations, and with a newer sum.
+        if all.iter().take(count(ways).unwrap_or(0)).any(|w| matches!(w, [0, 0x0f, 0xac, 2 | 4 | 6])) {
+            return true;
+        }
+    }
+    false
+}
+/// `sae`: the network takes nothing but WPA3. A profile for that does not join one with WPA2.
+fn profile(ssid: &str, password: &str, sae: bool) -> String {
     let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
     let security = if password.is_empty() {
         "<authEncryption><authentication>open</authentication><encryption>none</encryption><useOneX>false</useOneX></authEncryption>".to_string()
     } else {
-        format!("<authEncryption><authentication>WPA2PSK</authentication><encryption>AES</encryption><useOneX>false</useOneX></authEncryption><sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>{}</keyMaterial></sharedKey>", esc(password))
+        let how = if sae { "WPA3SAE" } else { "WPA2PSK" };
+        format!("<authEncryption><authentication>{how}</authentication><encryption>AES</encryption><useOneX>false</useOneX></authEncryption><sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>{}</keyMaterial></sharedKey>", esc(password))
     };
     // Anybody can put up an open network with the same name, so those are never joined unasked.
     let mode = if password.is_empty() { "manual" } else { "auto" };
@@ -260,40 +345,48 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
             }
         }
         let mut net = Net::default();
+        let mut joining = Joining::default();
         let mut last = None;
         let mut cmd = Cmd::Refresh;
         loop {
             let scan = matches!(cmd, Cmd::Scan);
             match cmd {
-                Cmd::WifiPower(on) => power(RadioKind::WiFi, on),
+                Cmd::WifiPower(on) => {
+                    joining.stop();
+                    power(RadioKind::WiFi, on)
+                }
                 Cmd::BluetoothPower(on) => power(RadioKind::Bluetooth, on),
                 Cmd::Connect(ssid, pw) => {
                     net.failed = None;
                     if Wlan::open().is_some_and(|w| w.connect(&ssid, pw.as_deref())) {
-                        later(&own, 1500, Cmd::Check(ssid, 10));
+                        if let Some(turn) = joining.begin(&ssid, pw.is_some()) {
+                            later(&own, 1500, Cmd::Check(turn, 10));
+                        }
                     }
                     later(&own, 2500, Cmd::Scan);
                 }
-                Cmd::Check(ssid, left) => {
-                    if let Some(w) = Wlan::open() {
+                Cmd::Check(turn, left) => {
+                    if let (Some(ssid), Some(w)) = (joining.wanted(turn).map(str::to_string), Wlan::open()) {
                         let on = w.list().is_ok_and(|l| l.iter().any(|w| w.ssid == ssid && w.connected));
                         if on {
+                            joining.proven(&ssid);
                             later(&own, 0, Cmd::Scan);
                         } else if left > 0 {
-                            later(&own, 1500, Cmd::Check(ssid, left - 1));
+                            later(&own, 1500, Cmd::Check(turn, left - 1));
                         } else {
-                            // A wrong password must not stay, or nobody would be asked for the right one.
+                            joining.give_up();
                             w.forget(&ssid);
                             net.failed = Some(ssid);
                             later(&own, 0, Cmd::Scan);
                         }
                     }
                 }
-                Cmd::Disconnect => unsafe {
+                Cmd::Disconnect => {
+                    joining.stop();
                     if let Some(w) = Wlan::open() {
-                        WlanDisconnect(w.handle, &w.interface, None);
+                        unsafe { WlanDisconnect(w.handle, &w.interface, None) };
                     }
-                },
+                }
                 _ => {}
             }
             status(&mut net);
@@ -303,7 +396,10 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                 if let Some(w) = Wlan::open() {
                     unsafe { WlanScan(w.handle, &w.interface, None, None, None) };
                     match w.list() {
-                        Ok(l) => (net.networks, net.blocked) = (l, false),
+                        Ok(l) => {
+                            l.iter().filter(|w| w.connected).for_each(|w| joining.proven(&w.ssid));
+                            (net.networks, net.blocked) = (l, false)
+                        }
                         Err(e) => net.blocked = e == ERROR_ACCESS_DENIED.0,
                     }
                 }
@@ -333,9 +429,60 @@ fn later(tx: &Sender<Cmd>, ms: u64, c: Cmd) {
 mod tests {
     #[test]
     fn names_cannot_break_the_profile() {
-        let p = super::profile("a<b>&\"c", "p&<w");
+        let p = super::profile("a<b>&\"c", "p&<w", false);
         assert!(p.contains("<name>a&lt;b&gt;&amp;&quot;c</name>") && p.contains("<keyMaterial>p&amp;&lt;w</keyMaterial>"));
-        let open = super::profile("open", "");
+        let open = super::profile("open", "", false);
         assert!(!open.contains("sharedKey") && open.contains(">manual<") && p.contains(">auto<"));
+    }
+    #[test]
+    fn choosing_another_network_keeps_a_password_that_may_be_right() {
+        let mut j = super::Joining::default();
+        let a = j.begin("A", true).unwrap();
+        assert_eq!(j.wanted(a), Some("A"));
+        // B is known, so there is nothing to find out, and nobody looks for A any more.
+        assert_eq!((j.begin("B", false), j.wanted(a)), (None, None));
+        // Back to A, which is known now: whether the password was right is still open.
+        let again = j.begin("A", false).unwrap();
+        assert_eq!((j.wanted(a), j.wanted(again)), (None, Some("A")));
+        // It was wrong, so it goes, and the next one is asked for.
+        j.give_up();
+        assert_eq!(j.wanted(again), None);
+        assert_eq!(j.begin("A", false), None);
+        // A second password for the same network: the first look must not judge it.
+        let (first, second) = (j.begin("A", true).unwrap(), j.begin("A", true).unwrap());
+        assert_eq!((j.wanted(first), j.wanted(second)), (None, Some("A")));
+        // It works, and from then on it is never taken away.
+        j.proven("A");
+        assert_eq!(j.begin("A", false), None);
+        // Leaving, or switching the radio off, is no failure either.
+        let c = j.begin("C", true).unwrap();
+        j.stop();
+        assert_eq!(j.wanted(c), None);
+    }
+    #[test]
+    fn a_network_with_only_wpa3_gets_its_own_profile() {
+        let new = super::profile("home", "password", true);
+        assert!(new.contains("<authentication>WPA3SAE</authentication><encryption>AES</encryption>") && new.contains("<keyMaterial>password</keyMaterial>"));
+        assert_eq!(new.replace("WPA3SAE", "WPA2PSK"), super::profile("home", "password", false), "nothing else is different");
+        assert!(super::profile("open", "", true).contains(">open<"));
+    }
+    /// A name, and then the ciphers and ways to log in of a station.
+    fn says(ciphers: &[u8], ways: &[u8]) -> Vec<u8> {
+        let suites = |v: &[u8]| [&(v.len() as u16).to_le_bytes()[..], &v.iter().flat_map(|n| [0, 0x0f, 0xac, *n]).collect::<Vec<_>>()].concat();
+        let piece = [&[1, 0, 0, 0x0f, 0xac, 4][..], &suites(ciphers), &suites(ways), &[0xc0, 0]].concat();
+        [&[0, 4, b'h', b'o', b'm', b'e', 48, piece.len() as u8][..], &piece, &[221, 3, 1, 2, 3]].concat()
+    }
+    #[test]
+    fn stations_say_how_to_log_in() {
+        for (ways, old) in [(&[2u8][..], true), (&[8], false), (&[2, 8], true), (&[8, 6], true), (&[8, 9, 24], false), (&[1], false), (&[], false)] {
+            assert_eq!(super::wpa2(&says(&[4], ways)), old, "{ways:?}");
+            assert_eq!(super::wpa2(&says(&[2, 4], ways)), old, "{ways:?} after two ciphers");
+        }
+        // Cut off anywhere, or nonsense.
+        let all = says(&[4], &[8, 2]);
+        for n in 0..all.len() {
+            super::wpa2(&all[..n]);
+        }
+        assert!(!super::wpa2(&[48, 0]) && !super::wpa2(&[48, 8, 1, 0, 0, 0x0f, 0xac, 4, 255, 255]) && !super::wpa2(&[48]));
     }
 }
