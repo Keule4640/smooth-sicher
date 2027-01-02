@@ -124,6 +124,11 @@ fn refused(r: TranscodeFailureReason) -> String {
     .into()
 }
 
+/// Windows cannot begin in the middle of most VP9 films. Trying again would not help.
+fn no_start(e: &Error, video: &str, starts: bool) -> Option<&'static str> {
+    (starts && video.starts_with("VP9") && e.code().0 as u32 == 0xc00d_36c8).then_some("Bei VP9-Videos kann Windows den Anfang nicht wegschneiden. Lass ihn stehen und kürze nur das Ende.")
+}
+
 // Names and files.
 
 fn known(id: &GUID) -> Option<PathBuf> {
@@ -609,7 +614,12 @@ fn work(job: &Job, stop: &AtomicBool, tell: &dyn Fn(Progress)) -> Made<PathBuf> 
             Err(e) => last = e,
         }
     }
-    let Some(mut part) = made else { return Err(last) };
+    let Some(mut part) = made else {
+        return Err(match last {
+            Stop::Win(e) => no_start(&e, &src.video, starts).map_or(Stop::Win(e), |s| Stop::Say(s.into())),
+            e => e,
+        });
+    };
 
     if let Some(most) = limit {
         let size = weight(&part.0);
@@ -700,4 +710,18 @@ fn snap(source: &str, at: f64, turn: u32) -> Made<PathBuf> {
     let part = Part::new(&goal)?;
     image::save_png(&part.0, &image::Pixels { w, h, bgra })?;
     part.finish(&goal, &tag, &path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_vp9_cannot_begin_later() {
+        let e = |c: u32| Error::from(HRESULT(c as i32));
+        assert!(no_start(&e(0xc00d_36c8), "VP90", true).is_some() && no_start(&e(0xc00d_36c8), "VP9", true).is_some());
+        for (c, video, starts) in [(0xc00d_36c8, "VP90", false), (0xc00d_36c8, "H264", true), (0x8007_0005, "VP90", true)] {
+            assert_eq!(no_start(&e(c), video, starts), None);
+        }
+    }
 }
