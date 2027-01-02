@@ -145,6 +145,12 @@ impl App {
                 self.take_over();
             }
             self.failed = 0;
+            // New windows take clicks, which a bar that stepped aside for a game must not.
+            if self.gone {
+                for s in &self.screens {
+                    s.vanish(true);
+                }
+            }
         } else {
             self.after(Tick::Display, 2000);
             self.failed += 1;
