@@ -747,13 +747,19 @@ mod tests {
             tr("If Smooth crashes, it may stay hidden. Start Smooth again to protect it"),
             tr("It runs as administrator, so Windows does not let others move it."),
             tr("Connected. The limits appear after its next answer."),
+            tr("Close it and open Smooth Task Manager once from the Start menu"),
         ] {
             let h = sh.measure(t, 12.5, 400, Some(crate::views::bar::OWN_WORDS)).1;
             if h > crate::views::bar::TWO_LINES {
                 out.push(format!("Pill: {t} ({h:.0} high)"));
             }
         }
-        for t in [tr("Smooth Task Manager could not be updated"), tr("Copied things are not remembered for 10 minutes"), tr("Copied things are remembered again")] {
+        for t in [
+            tr("Smooth Task Manager could not be updated"),
+            tr("Ctrl+Shift+Esc opens an old task manager"),
+            tr("Copied things are not remembered for 10 minutes"),
+            tr("Copied things are remembered again"),
+        ] {
             let w = sh.measure(t, 13.5, 600, None).0;
             if w > crate::views::bar::OWN_WORDS {
                 out.push(format!("Pill: {t} ({w:.0} wide)"));
