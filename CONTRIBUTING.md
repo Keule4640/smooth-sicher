@@ -29,6 +29,9 @@ cargo clippy --workspace --all-targets
 cargo test --workspace
 ```
 
+The branch to work from, and to send pull requests to, is `smooth-sicher`. GitHub runs these checks for every pull request and for every push to that branch,
+and for no other. It treats warnings as errors.
+
 - Logic belongs in `core`, with a test. A bug that can be tested gets a test that failed before the fix.
 - A change to a view comes with a picture: `smooth --render home out.png`, dark and light, and once with `pl`, since Polish texts are longer.
 - Nothing may run while nothing happens. After a change to timers or animations, look at the processor time of an idle copy.
@@ -45,7 +48,7 @@ public half is in `crates/core/src/release.rs`. The private half never comes nea
 
 1. Write a section `## x.y.z` at the top of [CHANGELOG.md](CHANGELOG.md). It is the text of the release and what people read before they update.
    Use headings, lists and plain sentences; the program shows nothing else.
-2. Set the same version in `Cargo.toml`, and run `cargo check` so that `Cargo.lock` follows. Commit, push to `main`, and wait for the tests.
+2. Set the same version in `Cargo.toml`, and run `cargo check` so that `Cargo.lock` follows. Commit, push to `smooth-sicher`, and wait for the tests.
 3. Build on Linux with `tools/build-release.sh`. It needs the Rust target `x86_64-pc-windows-gnu` (`rustup target add` inside this folder, again after each new version of Rust), `cargo-zigbuild` with zig, and
    `x86_64-w64-mingw32-windres`. The order matters: first the equalizer library, then the program that contains it. The script does both, keeps the
    folders of your computer out of them, and prints where they are. Try the program on Windows, alone in a folder.
