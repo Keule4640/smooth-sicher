@@ -181,6 +181,9 @@ impl App {
         if self.st.active != h {
             self.screen_time();
             self.st.active = h;
+            let st = &self.st;
+            self.recent.retain(|x| *x != h && st.owner.contains_key(x));
+            self.recent.insert(0, h);
             self.st.attention.remove(&h);
             self.dirty |= topic::APPS;
         }

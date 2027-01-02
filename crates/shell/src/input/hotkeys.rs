@@ -1,6 +1,14 @@
 //! Keys pressed anywhere, from the hook, and the switcher they open.
 use super::*;
 
+/// The windows in the order they were used, so that a quick Alt+Tab leads back to the one before. Windows lists them as they lie
+/// on the screen, where one that is always on top comes first even if nobody is using it. Minimized ones stay last.
+fn by_use(wins: &[wins::Win], recent: &[isize]) -> Vec<isize> {
+    let mut v: Vec<_> = wins.iter().collect();
+    v.sort_by_key(|w| (w.minimized, recent.iter().position(|h| *h == w.hwnd).unwrap_or(usize::MAX)));
+    v.into_iter().map(|w| w.hwnd).collect()
+}
+
 impl App {
     // Keys pressed anywhere, from the hook.
 
@@ -46,7 +54,7 @@ impl App {
             Key::Switch(back) => {
                 if self.st.switch.is_empty() {
                     self.windows();
-                    self.switch_all = self.st.wins.iter().map(|w| w.hwnd).collect();
+                    self.switch_all = by_use(&self.st.wins, &self.recent);
                     self.st.switch = self.switch_all.clone();
                     self.st.selected = 0;
                     self.st.drafts.remove(&Field::Filter);
@@ -169,5 +177,20 @@ impl App {
         if !self.run.hands_off {
             win::focus(h);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_on_top_does_not_get_in_the_way() {
+        let win = |hwnd, minimized| wins::Win { hwnd, title: String::new(), aumid: String::new(), exe: String::new(), pid: 1, minimized, monitor: 1 };
+        // 1 is always on top, 2 is in use, 3 was before it, 4 is minimized.
+        let all = [win(1, false), win(2, false), win(3, false), win(4, true)];
+        assert_eq!(by_use(&all, &[2, 3]), [2, 3, 1, 4]);
+        assert_eq!(by_use(&all, &[1, 2, 4]), [1, 2, 3, 4]);
+        assert_eq!(by_use(&all, &[]), [1, 2, 3, 4], "nothing known: as Windows has them");
     }
 }
