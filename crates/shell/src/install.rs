@@ -138,6 +138,10 @@ pub fn companions(link: &Link, from: Option<Version>) {
                     link.send(Msg::Behind(tr("Smooth Task Manager could not be updated"), e.message()));
                 }
             }
+            // Only an administrator can change what Ctrl+Shift+Esc opens.
+            if smooth_tasks::instead::copy_is_old() {
+                link.send(Msg::Behind(tr("Ctrl+Shift+Esc opens an old task manager"), tr("Close it and open Smooth Task Manager once from the Start menu").into()));
+            }
         });
     }
 }
