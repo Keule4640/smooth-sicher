@@ -361,7 +361,10 @@ pub enum Pill {
     Code,
     Timer,
     Media,
-    Next(usize),
+    Next {
+        title: String,
+        start: i64,
+    },
     Idle,
 }
 
@@ -437,6 +440,8 @@ pub struct State {
     pub towns_for: String,
     pub events: Vec<Event>,
     pub own: Vec<OwnEvent>,
+    /// The day the lists were last tidied up.
+    pub tidied: Option<Date>,
     pub todos: Vec<Todo>,
     pub stash: Stash,
     pub screen: ScreenTime,
@@ -531,6 +536,7 @@ impl State {
             towns_for: String::new(),
             events: vec![],
             own: vec![],
+            tidied: None,
             todos: vec![],
             stash: Default::default(),
             screen: Default::default(),
@@ -574,6 +580,13 @@ impl State {
     }
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())
+    }
+    /// The field for a command has another text. Once it was empty, what is written next is a new command and no
+    /// longer the one that was being changed.
+    pub fn command_typed(&mut self) {
+        if self.draft(Field::Command).trim().is_empty() {
+            self.editing = None;
+        }
     }
     /// The best town for what is typed now.
     pub fn town(&self) -> Option<&Town> {
@@ -667,8 +680,8 @@ impl State {
             Pill::Timer
         } else if self.track.as_ref().is_some_and(|t| t.playing) {
             Pill::Media
-        } else if let Some(i) = self.next_event() {
-            Pill::Next(i)
+        } else if let Some((title, start)) = self.next_event() {
+            Pill::Next { title: title.into(), start }
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
         } else if self.track.is_some() {
@@ -695,9 +708,12 @@ impl State {
     pub fn alert(&self, t: &Task) -> bool {
         t.windows.iter().any(|w| self.attention.contains(w)) || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.phase.waits())
     }
-    /// An event starting within the hour.
-    fn next_event(&self) -> Option<usize> {
-        self.events.iter().position(|e| !e.all_day && e.start >= self.now - 300 && e.start <= self.now + 3600)
+    /// What and when: an event starting within the hour, from a calendar or an own one.
+    fn next_event(&self) -> Option<(&str, i64)> {
+        let others = self.events.iter().filter(|e| !e.all_day).map(|e| (e.title.as_str(), e.start));
+        // An own one without a time is kept as midnight and means the whole day.
+        let own = self.own.iter().filter(|e| smooth_core::date::minutes(e.start) != 0).map(|e| (e.title.as_str(), e.start));
+        others.chain(own).filter(|e| e.1 >= self.now - 300 && e.1 <= self.now + 3600).min_by_key(|e| e.1)
     }
     /// Events of one day, own ones included, in order: start, end, title, place, index of an own event.
     pub fn agenda(&self, day: Date) -> Vec<(i64, i64, String, String, Option<usize>)> {
@@ -711,6 +727,19 @@ impl State {
         v.extend(self.own.iter().enumerate().filter(|(_, e)| e.start >= a && e.start < b).map(|(i, e)| (e.start, e.start, e.title.clone(), String::new(), Some(i))));
         v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
         v
+    }
+    /// To-dos ticked off before today have done their duty. Once a day: what is ticked off now stays to be seen
+    /// until tomorrow. Returns whether to-dos and own events have gone.
+    pub fn tidy(&mut self) -> (bool, bool) {
+        let today = self.today();
+        if self.tidied.replace(today) == Some(today) {
+            return (false, false);
+        }
+        let (todos, own) = (self.todos.len(), self.own.len());
+        self.todos.retain(|t| !(t.done && t.day < today));
+        let old = self.now - 90 * 86400;
+        self.own.retain(|e| e.start > old);
+        (self.todos.len() < todos, self.own.len() < own)
     }
     pub fn unread(&self) -> usize {
         self.notes.len()
@@ -754,6 +783,58 @@ mod tests {
         // With a single bar nothing may go missing.
         st.cfg.bar.all_screens = false;
         assert_eq!(shown(&st, 1), "pin0 a2 b1");
+    }
+    #[test]
+    fn own_events_are_told_like_those_from_a_calendar() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, german: false, accent: None });
+        let d = Date::new(2026, 5, 14);
+        let next = |st: &State| if let Pill::Next { title, .. } = st.pill() { title } else { String::new() };
+        st.now = d.at(14 * 60 + 10);
+        st.own = [("Later", 16 * 60), ("Dentist", 15 * 60)].map(|(t, m)| OwnEvent { title: t.into(), start: d.at(m) }).into();
+        assert_eq!(next(&st), "Dentist");
+        // Whichever comes first.
+        st.events = vec![Event { title: "Call".into(), place: String::new(), start: d.at(14 * 60 + 30), end: d.at(15 * 60), all_day: false }];
+        assert_eq!(next(&st), "Call");
+        st.now = d.at(14 * 60 + 40);
+        assert_eq!(next(&st), "Dentist");
+        // What was written down without a time has none to count down to.
+        st.own = vec![OwnEvent { title: "Birthday".into(), start: d.add(1).at(0) }];
+        st.now = d.at(23 * 60 + 30);
+        assert_eq!(next(&st), "");
+    }
+    #[test]
+    fn what_is_done_goes_with_the_day() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, german: false, accent: None });
+        let d = Date::new(2026, 5, 14);
+        let todo = |text: &str, done, day| Todo { text: text.into(), done, day };
+        let left = |st: &State| st.todos.iter().map(|t| t.text.as_str()).collect::<Vec<_>>().join(" ");
+        st.now = d.at(23 * 60 + 59);
+        st.todos = vec![todo("old", true, d.add(-1)), todo("a", true, d), todo("b", false, d.add(-1)), todo("c", false, d)];
+        st.own = vec![OwnEvent { title: "x".into(), start: d.add(-100).at(600) }, OwnEvent { title: "y".into(), start: d.at(600) }];
+        assert_eq!((st.tidy(), left(&st).as_str(), st.own.len()), ((true, true), "a b c", 1));
+        // Ticked off today, though it is from yesterday.
+        st.todos[1].done = true;
+        st.now += 30;
+        assert_eq!((st.tidy(), left(&st).as_str()), ((false, false), "a b c"));
+        // Midnight, or the morning after a night asleep.
+        st.now = d.add(1).at(7 * 60);
+        assert_eq!((st.tidy(), left(&st).as_str()), ((true, false), "c"));
+    }
+    #[test]
+    fn a_command_written_into_an_empty_field_replaces_none() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, german: false, accent: None });
+        st.editing = Some("play".into());
+        // Another name for the same one.
+        for t in ["play=Steam", "pla=Steam", "game=Steam"] {
+            st.drafts.insert(Field::Command, TextBox::new(t));
+            st.command_typed();
+            assert_eq!(st.editing.as_deref(), Some("play"));
+        }
+        for t in ["", "w", "work=Word"] {
+            st.drafts.insert(Field::Command, TextBox::new(t));
+            st.command_typed();
+            assert_eq!(st.editing, None);
+        }
     }
     #[test]
     fn a_holiday_lasts_all_day() {

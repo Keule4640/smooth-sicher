@@ -117,6 +117,8 @@ impl List<'_, '_, '_> {
         self.ui.p.fill(r, ROW_RADIUS, c.card);
         let q = r.inset(ROW_PAD, 0.0);
         let w = q.w - ctl - 14.0;
+        #[cfg(test)]
+        tests::CARDS.with_borrow_mut(|v| v.extend([(title.to_string(), 13.5, w), (sub.to_string(), 12.0, w)]));
         if sub.is_empty() {
             self.ui.text(title, rect(q.x, q.y, w, q.h), 13.5, 400, c.text);
         } else {
@@ -682,6 +684,90 @@ fn short_url(u: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::views::What;
+    use std::cell::RefCell;
+    thread_local! {
+        /// The texts of the cards that were painted, their size and the room they had.
+        pub static CARDS: RefCell<Vec<(String, f32, f32)>> = const { RefCell::new(vec![]) };
+    }
+
+    /// Everything on the pages that does not fit, in the language that is set.
+    fn cut_off(font: &str) -> Vec<String> {
+        let gfx = smooth_compose::Gfx::new().unwrap();
+        gfx.shared.set_family(font);
+        let sh = gfx.shared.clone();
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, german: false, accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.accounts = vec![smooth_core::usage::Plan { id: "a".into(), name: "Claude".into(), maker: "Claude".into(), windows: vec![], seen: 0, spare: 0 }];
+        st.cfg.bar.all_screens = true;
+        st.cfg.feeds.clipboard = true;
+        st.cfg.bar.order.push(Island::Disk);
+        (st.cfg.bar.button, st.cfg.bar.hidden_apps, st.cfg.alerts.muted) = ("x".into(), vec!["x".into()], vec!["x".into()]);
+        (st.cfg.feeds.calendars, st.cfg.ai.sources, st.cfg.games.exes) = (vec!["https://x.y".into()], vec!["x".into()], vec!["x".into()]);
+        st.cfg.extras.commands = Command::parse("x=y").into_iter().collect();
+        st.cfg.save_profile("x");
+        st.found.own = vec![0];
+        st.monitors = vec![("a".into(), tr("Main").into()), ("b".into(), tr("Right").into())];
+        let mut out = vec![];
+        for turn in 0..3 {
+            // What is only there with some settings has its turn as well.
+            st.cfg.look.theme = [Theme::Dark, Theme::Clock, Theme::Auto][turn];
+            st.cfg.bar.hide = [Hide::Never, Hide::Covered, Hide::Always][turn];
+            (st.cfg.games.step_aside, st.claude_ready, st.backup, st.notes_denied) = (turn > 0, turn > 0, turn > 0, turn > 0);
+            st.found.t3 = (turn > 0).then_some(2);
+            for p in Page::ALL {
+                let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+                let (w, h) = (W - NAV - 52.0, 4000.0);
+                gfx.offscreen(w as u32, h as u32, 1.0, |q| {
+                    let mut ui = Ui::new(q, &st, ctx);
+                    crate::views::body(&mut ui, &What::Settings(p));
+                    for s in &ui.out.spots {
+                        match s.role {
+                            // The choices of a row, which are bold once chosen.
+                            Role::Radio(_) if s.r.h == 28.0 => CARDS.with_borrow_mut(|v| v.push((s.label.clone(), -12.5, s.r.w - 8.0))),
+                            Role::Field => CARDS.with_borrow_mut(|v| v.push((s.label.clone(), 13.0, s.r.w - 28.0))),
+                            _ => {}
+                        }
+                    }
+                })
+                .unwrap();
+                for (t, size, room) in CARDS.take() {
+                    let w = sh.measure(&t, size.abs(), if size < 0.0 { 600 } else { 400 }, None).0;
+                    let line = format!("{p:?}: {t} ({w:.0} > {room:.0})");
+                    if w > room && !out.contains(&line) {
+                        out.push(line);
+                    }
+                }
+            }
+        }
+        out
+    }
+    /// The language is the same for the whole program, and other tests read English. So each one gets a program of its own.
+    #[test]
+    fn no_text_is_cut_off() {
+        if let Ok(t) = std::env::var("SMOOTH_TEST_TONGUE") {
+            use smooth_core::i18n::{set, Tongue};
+            set(if t == "de" { Tongue::German } else { Tongue::Polish });
+            let _queue = unsafe {
+                use windows::Win32::System::WinRT::*;
+                let _ = RoInitialize(RO_INIT_SINGLETHREADED);
+                let size = size_of::<DispatcherQueueOptions>() as u32;
+                CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA }).unwrap()
+            };
+            // Not every Windows has the first.
+            let bad = ["", "Segoe UI"].map(cut_off).concat();
+            assert!(bad.is_empty(), "{}", bad.join("\n"));
+            return;
+        }
+        for t in ["de", "pl"] {
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "views::settings::tests::no_text_is_cut_off", "--nocapture"])
+                .env("SMOOTH_TEST_TONGUE", t)
+                .output()
+                .unwrap();
+            assert!(run.status.success(), "{t}: {}", String::from_utf8_lossy(&run.stderr));
+        }
+    }
     #[test]
     fn every_page_can_be_reached_on_a_small_screen() {
         let n = Page::ALL.len() as f32;

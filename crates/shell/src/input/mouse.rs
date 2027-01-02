@@ -271,7 +271,7 @@ impl App {
         if self.shown.menu.is_some() && !matches!(hit, Some((Slot::Menu, _))) {
             self.close_menu();
             // The menu was in the way of whatever is under it: this click only closed it.
-            return;
+            return self.hand_back();
         }
         let Some((slot, place)) = hit else { return };
         let Some((place, spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p).map(|(s, r)| (p, s.clone(), r))) else {

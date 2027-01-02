@@ -183,6 +183,7 @@ impl App {
         match t {
             Tick::Minute => {
                 self.st.now = util::local_now();
+                self.tidy();
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 self.power();
                 self.screen_time();
@@ -232,6 +233,7 @@ impl App {
                     }
                 }
             }
+            Tick::Back => self.hand_back(),
             Tick::Haul => self.haul(),
             Tick::Look => {
                 self.look_around();

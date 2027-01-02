@@ -25,8 +25,33 @@ pub struct At {
     pub y: f32,
 }
 
+/// Whether nothing comes to the front after this, no window, no panel and no question of Windows. Then the
+/// keyboard can go back after a menu. When in doubt it stays, or it would be taken from what was just opened.
+fn quiet(a: &Act) -> bool {
+    matches!(
+        a,
+        Act::None
+            | Act::Set(_)
+            | Act::Profile(_)
+            | Act::Pin(_)
+            | Act::Unpin(_)
+            | Act::StartPin(..)
+            | Act::HideApp(_)
+            | Act::ResetIcon(_)
+            | Act::MakeButton(_)
+            | Act::CloseApp(_)
+            | Act::EndTask(_)
+            | Act::EndProcess(_)
+            | Act::Copy(_)
+            | Act::StashCopy(_)
+            | Act::StashPin(_)
+            | Act::StashDelete(_)
+    )
+}
+
 impl App {
     pub fn act(&mut self, a: Act, at: At) {
+        let back = at.slot == Slot::Menu && quiet(&a);
         // A menu is gone once something was chosen from it.
         if at.slot == Slot::Menu {
             self.close_menu();
@@ -36,7 +61,9 @@ impl App {
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
+                    let before = self.before();
                     self.close(false);
+                    self.remember(before);
                 }
                 self.open_menu(What::Menu(m), at.monitor, at.x, at.y)
             }
@@ -489,6 +516,9 @@ impl App {
                 }
             }),
         }
+        if back {
+            self.hand_back();
+        }
     }
 
     fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
@@ -767,11 +797,44 @@ impl App {
         }
     }
 
-    /// To-dos ticked off before today have done their duty.
+    /// At the start, and when a new day has begun.
     pub fn tidy(&mut self) {
-        let today = self.st.today();
-        self.st.todos.retain(|t| !(t.done && t.day < today));
-        let old = self.st.now - 90 * 86400;
-        self.st.own.retain(|e| e.start > old);
+        let (todos, own) = self.st.tidy();
+        if todos {
+            self.todos_changed();
+        }
+        if own {
+            self.events_changed();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn what_opens_something_keeps_the_keyboard_after_a_menu() {
+        let x = || "x".to_string();
+        let stays = [Act::None, Act::Pin(x()), Act::Unpin(x()), Act::HideApp(x()), Act::CloseApp(x()), Act::EndTask(x()), Act::Set(std::rc::Rc::new(|_| {}))];
+        assert!(stays.iter().all(quiet));
+        let opens = [
+            Act::Open(What::Settings(Page::General)),
+            Act::Open(What::Menu(Menu::Uninstall(x()))),
+            Act::Launch(x()),
+            Act::Admin(x()),
+            Act::NewWindow(x()),
+            Act::Windows(x()),
+            Act::ChooseIcon(x()),
+            Act::Uninstall(x()),
+            Act::Url(x()),
+            Act::Reveal(x()),
+            Act::Edit(x()),
+            Act::Paste(1),
+            Act::Desktop,
+            Act::RestartExplorer,
+            Act::SessionNow(Session::Lock),
+            Act::Quit,
+        ];
+        assert_eq!(opens.iter().position(quiet), None);
     }
 }
