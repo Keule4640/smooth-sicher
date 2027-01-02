@@ -49,8 +49,8 @@ pub enum Msg {
     Programs(Vec<Found>),
     /// What programs have used, or why that is not known.
     Past(std::result::Result<Vec<Past>, String>),
-    /// A service got there, or why not.
-    Service(std::result::Result<(), String>),
+    /// A service is no longer on its way, and what there is to say about that.
+    Service(Option<String>),
 }
 /// How other threads reach the window.
 #[derive(Clone)]
@@ -717,8 +717,8 @@ impl App {
                         }
                         Msg::Service(r) => {
                             self.s.busy = false;
-                            if let Err(e) = r {
-                                self.say(&e);
+                            if let Some(t) = r {
+                                self.say(&t);
                             }
                             list_services(&mut self.s);
                             self.s.arrange();
@@ -942,11 +942,15 @@ impl App {
         let (name, title, link) = (x.name.clone(), x.title.clone(), self.link.clone());
         self.s.busy = true;
         util::thread("service", move || {
-            let r = services::act(&name, d).map_err(|e| {
-                let why = if e.code() == E_ACCESSDENIED { "Windows erlaubt das nicht.".into() } else { e.message() };
-                format!("„{title}“: {}", why.trim())
-            });
-            link.send(Msg::Service(r));
+            let said = match services::act(&name, d) {
+                Ok(true) => None,
+                Ok(false) => Some(format!("„{title}“ ist gestartet und hat sich gleich wieder beendet.")),
+                Err(e) => {
+                    let why = if e.code() == E_ACCESSDENIED { "Windows erlaubt das nicht.".into() } else { e.message() };
+                    Some(format!("„{title}“: {}", why.trim()))
+                }
+            };
+            link.send(Msg::Service(said));
         });
     }
     /// Choose the next row that can be chosen, and bring it into view.
