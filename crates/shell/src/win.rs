@@ -345,6 +345,19 @@ pub fn caret(h: isize, x: i32, y: i32, height: i32) {
     }
 }
 
+/// Takes back `host`, when nothing came of the start. Whoever looks for it must not think that we run.
+pub fn no_host() {
+    unsafe {
+        let mut after = None;
+        while let Ok(h) = FindWindowExW(None, after, HOST, None) {
+            after = Some(h);
+            if GetWindowThreadProcessId(h, None) == GetCurrentThreadId() {
+                let _ = DestroyWindow(h);
+                after = None;
+            }
+        }
+    }
+}
 /// Whether an instance is running and has come far enough to be spoken to.
 pub fn there() -> bool {
     unsafe { FindWindowW(HOST, &home()).is_ok() }
@@ -357,5 +370,18 @@ pub fn call(c: Call) -> Option<u32> {
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
         PostMessageW(Some(h), call_message(), WPARAM(c as usize), LPARAM(0)).ok().map(|_| pid)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_failed_start_leaves_no_window_behind() {
+        register().unwrap();
+        // Not the name of a real one: a copy may be running.
+        let h = unsafe { CreateWindowExW(WS_EX_TOOLWINDOW, HOST, w!("test"), WS_POPUP, 0, 0, 0, 0, None, None, None, None) }.unwrap();
+        no_host();
+        assert!(!unsafe { IsWindow(Some(h)) }.as_bool());
     }
 }

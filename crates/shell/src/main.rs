@@ -124,6 +124,8 @@ fn run(trial: bool) {
         Ok(Ok(())) => {}
         Ok(Err(e)) => {
             taskbar::give_back(PATIENCE);
+            // After an update the old version waits for a sign that this one runs, and the message may stay for long.
+            win::no_host();
             install::failed(&e);
             std::process::exit(1);
         }
