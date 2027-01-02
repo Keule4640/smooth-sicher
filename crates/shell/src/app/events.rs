@@ -111,7 +111,9 @@ impl App {
     pub fn expect(&mut self) {
         let known = self.st.wins.iter().filter(|w| !w.minimized).map(|w| w.hwnd).collect();
         let holder = wins::foreground();
-        self.passing = Some(Passing { holder, before: self.before, known });
+        // A command starts several things, and the first has closed the panel already.
+        let before = if self.before != 0 { self.before } else { self.passing.as_ref().map_or(0, |p| p.before) };
+        self.passing = Some(Passing { holder, before, known });
         // Started from the bar, the keyboard is with another program, where somebody may go on typing.
         let ours = self.screens.iter().any(|s| s.input == holder);
         self.later(Tick::Passing, if ours { 15_000 } else { 5000 });
