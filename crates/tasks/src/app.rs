@@ -921,7 +921,7 @@ impl App {
         }
         let mut wrong = None;
         for p in &pids {
-            let Some(b) = born.get(p) else { continue };
+            let Some(b) = born.get(p).filter(|_| *p != me) else { continue };
             // One that ended by itself in the meantime is no failure.
             if let Err(e) = procs::end(*p, *b).or_else(|e| if e.code() == ERROR_INVALID_PARAMETER.to_hresult() { Ok(()) } else { Err(e) }) {
                 wrong = Some(e);
@@ -931,6 +931,10 @@ impl App {
             self.failed("Das ließ sich nicht beenden.", &e);
         }
         push(Ev::Tick);
+        // Closed properly, or the session with the network would go on without us.
+        if born.contains_key(&me) {
+            push(Ev::Close);
+        }
     }
     fn service(&mut self, d: Do) {
         let Some(Pick::Service(i)) = self.s.pick else { return };
@@ -1156,5 +1160,12 @@ mod tests {
         s.hosts = [(std::process::id(), "a".to_string()), (7, "b".to_string())].into();
         measure(&mut s, &mut None);
         assert_eq!(s.hosts.into_keys().collect::<Vec<_>>(), [std::process::id()]);
+    }
+    #[test]
+    fn our_own_process_closes_its_window() {
+        let Some(mut a) = app(Tab::Details) else { return };
+        // Were it ended like any other, this test would not get any further.
+        a.end(vec![std::process::id()]);
+        assert!(QUEUE.with_borrow(|q| matches!(q.back(), Some(Ev::Close))));
     }
 }
