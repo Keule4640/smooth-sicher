@@ -208,6 +208,10 @@ impl App {
                 // While a slider is being dragged it knows better.
                 let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_), ..));
                 if !mine && st.sound != s {
+                    // The old output would go on being listened to, and be silent.
+                    if self.listening && st.sound.device != s.device {
+                        audio::listen(self.link.post(Msg::Levels));
+                    }
                     st.sound = s;
                     self.dirty |= topic::SOUND;
                 }
