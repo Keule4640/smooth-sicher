@@ -55,7 +55,11 @@ impl App {
                 }
             }
             VK_V if ctrl => {
-                if let Some(clipboard::Clip::Text(s)) = clipboard::read(host) {
+                let s = match f {
+                    Field::WifiPassword => clipboard::read_secret(host),
+                    _ => clipboard::read(host).and_then(|c| if let clipboard::Clip::Text(s) = c { Some(s) } else { None }),
+                };
+                if let Some(s) = s {
                     t.insert(&s);
                 }
             }

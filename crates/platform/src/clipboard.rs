@@ -101,6 +101,12 @@ pub fn read_changed(owner: isize, last: &mut u32) -> Option<Clip> {
     }
 }
 
+/// The text even if it is marked as secret: only for a field that hides it and never gives it away.
+pub fn read_secret(owner: isize) -> Option<String> {
+    let _open = Open::new(owner)?;
+    unsafe { text_in(HGLOBAL(GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?.0)) }
+}
+
 fn read_open() -> Option<Clip> {
     unsafe {
         let has = |f: u32| IsClipboardFormatAvailable(f).is_ok();
