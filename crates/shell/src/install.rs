@@ -76,7 +76,8 @@ pub fn install() -> Done {
     if from != to {
         stop(&to)?;
         std::fs::create_dir_all(home()).map_err(wrong)?;
-        std::fs::copy(&from, &to).map_err(wrong)?;
+        // Beside it first: half a program would be worse than the old one.
+        smooth_tasks::install::replace(&from, &to)?;
     }
     let path = to.to_string_lossy();
     apps::write_link(&shortcut(), &path, "", tr("A shell for Windows 11"))?;
