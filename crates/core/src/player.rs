@@ -20,8 +20,9 @@ pub fn stem(path: &str) -> &str {
     let name = path.rsplit(['\\', '/']).next().unwrap_or(path);
     name.rsplit_once('.').map_or(name, |s| if s.0.is_empty() { name } else { s.0 })
 }
+/// Without the backslash at the end, except for a drive: `E:` alone is not the top of it.
 pub fn folder(path: &str) -> &str {
-    path.rfind(['\\', '/']).map_or("", |i| &path[..i])
+    path.rfind(['\\', '/']).map_or("", |i| if path[..i].ends_with(':') { &path[..=i] } else { &path[..i] })
 }
 
 /// The order Explorer uses: `Folge 2` before `Folge 10`, and capitals do not matter.
@@ -301,6 +302,7 @@ mod tests {
     fn files() {
         assert!(is_video(r"C:\a.b\Film.MKV") && is_media("x.flac") && !is_media("x.txt") && !is_media(r"C:\a.mp3\x"));
         assert_eq!((stem(r"C:\a\Folge 1.2.mp4"), stem("mp4"), folder(r"C:\a\b.mp4")), ("Folge 1.2", "mp4", r"C:\a"));
+        assert_eq!((folder(r"E:\b.mp4"), folder("E:/b.mp4"), folder("b.mp4"), folder(r"\\nas\film\b.mp4")), (r"E:\", "E:/", "", r"\\nas\film"));
     }
     #[test]
     fn like_explorer() {

@@ -486,7 +486,7 @@ impl App {
                 _ => g::MUSIC,
             };
             g.p.icon(kind, rect(r.x + 6.0, r.y, 26.0, r.h), 14.0, if now { c.accent } else { c.dim });
-            let place = player::folder(file).rsplit(['\\', '/']).next().unwrap_or("");
+            let place = player::folder(file).trim_end_matches(['\\', '/']).rsplit(['\\', '/']).next().unwrap_or("");
             let w = r.w - 44.0 - 34.0;
             put(g.p, player::stem(file), rect(r.x + 40.0, r.y + 5.0, w, 18.0), 13.0, if now { 600 } else { 400 }, c.text);
             put(g.p, place, rect(r.x + 40.0, r.y + 23.0, w, 16.0), 11.5, 400, c.faint);
