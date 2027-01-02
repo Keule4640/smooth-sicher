@@ -53,8 +53,8 @@ pub enum Cmd {
     WifiPower(bool),
     BluetoothPower(bool),
     Connect(String, Option<String>),
-    /// See whether joining this network has worked; so many looks are left.
-    Check(String, u8),
+    /// See whether an attempt to join a network has worked, by its number; so many looks are left.
+    Check(u32, u8),
     Disconnect,
 }
 
@@ -75,6 +75,45 @@ fn status(n: &mut Net) {
     n.wireless = p.IsWlanConnectionProfile().unwrap_or(false);
     n.name = p.ProfileName().map(|s| s.to_string()).unwrap_or_default();
     n.bars = p.GetSignalBars().and_then(|b| b.Value()).unwrap_or(4).min(4);
+}
+
+/// The network somebody wants to be in, and the passwords nobody knows to be right yet.
+#[derive(Default)]
+struct Joining {
+    /// Counts the attempts. A look that belongs to an earlier one says nothing any more.
+    turn: u32,
+    ssid: String,
+    /// Saved with a password that has not worked so far. If another network is chosen meanwhile it stays, as it may be right.
+    /// The next attempt shows, and then a wrong one goes, or nobody would be asked for the right one.
+    unproven: Vec<String>,
+}
+impl Joining {
+    /// An attempt has begun; `new` with a password just typed. The number to look for, if there is something to find out.
+    fn begin(&mut self, ssid: &str, new: bool) -> Option<u32> {
+        self.stop();
+        self.ssid = ssid.into();
+        if new && !self.unproven.iter().any(|s| s == ssid) {
+            self.unproven.push(ssid.into());
+        }
+        self.unproven.iter().any(|s| s == ssid).then_some(self.turn)
+    }
+    /// Nobody waits for it any more.
+    fn stop(&mut self) {
+        self.turn = self.turn.wrapping_add(1);
+    }
+    /// The network this look is for, unless something else was wanted since.
+    fn wanted(&self, turn: u32) -> Option<&str> {
+        (turn == self.turn).then_some(&self.ssid)
+    }
+    /// In this network, so the password is right.
+    fn proven(&mut self, ssid: &str) {
+        self.unproven.retain(|s| s != ssid);
+    }
+    /// It has not worked, and the password goes.
+    fn give_up(&mut self) {
+        self.stop();
+        self.unproven.retain(|s| *s != self.ssid);
+    }
 }
 
 struct Wlan {
@@ -168,7 +207,7 @@ impl Wlan {
             found
         }
     }
-    /// `true` when a new password is being tried.
+    /// `false` when there was nothing to try.
     fn connect(&self, ssid: &str, password: Option<&str>) -> bool {
         let list = self.seen().unwrap_or_default();
         // Gone since the list was shown.
@@ -192,7 +231,7 @@ impl Wlan {
         let name = HSTRING::from(name);
         let c = WLAN_CONNECTION_PARAMETERS { wlanConnectionMode: wlan_connection_mode_profile, strProfile: PCWSTR(name.as_ptr()), dot11BssType: dot11_BSS_type_any, ..Default::default() };
         unsafe { WlanConnect(self.handle, &self.interface, &c, None) };
-        password.is_some()
+        true
     }
     fn forget(&self, profile: &str) {
         unsafe {
@@ -306,40 +345,48 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
             }
         }
         let mut net = Net::default();
+        let mut joining = Joining::default();
         let mut last = None;
         let mut cmd = Cmd::Refresh;
         loop {
             let scan = matches!(cmd, Cmd::Scan);
             match cmd {
-                Cmd::WifiPower(on) => power(RadioKind::WiFi, on),
+                Cmd::WifiPower(on) => {
+                    joining.stop();
+                    power(RadioKind::WiFi, on)
+                }
                 Cmd::BluetoothPower(on) => power(RadioKind::Bluetooth, on),
                 Cmd::Connect(ssid, pw) => {
                     net.failed = None;
                     if Wlan::open().is_some_and(|w| w.connect(&ssid, pw.as_deref())) {
-                        later(&own, 1500, Cmd::Check(ssid, 10));
+                        if let Some(turn) = joining.begin(&ssid, pw.is_some()) {
+                            later(&own, 1500, Cmd::Check(turn, 10));
+                        }
                     }
                     later(&own, 2500, Cmd::Scan);
                 }
-                Cmd::Check(ssid, left) => {
-                    if let Some(w) = Wlan::open() {
+                Cmd::Check(turn, left) => {
+                    if let (Some(ssid), Some(w)) = (joining.wanted(turn).map(str::to_string), Wlan::open()) {
                         let on = w.list().is_ok_and(|l| l.iter().any(|w| w.ssid == ssid && w.connected));
                         if on {
+                            joining.proven(&ssid);
                             later(&own, 0, Cmd::Scan);
                         } else if left > 0 {
-                            later(&own, 1500, Cmd::Check(ssid, left - 1));
+                            later(&own, 1500, Cmd::Check(turn, left - 1));
                         } else {
-                            // A wrong password must not stay, or nobody would be asked for the right one.
+                            joining.give_up();
                             w.forget(&ssid);
                             net.failed = Some(ssid);
                             later(&own, 0, Cmd::Scan);
                         }
                     }
                 }
-                Cmd::Disconnect => unsafe {
+                Cmd::Disconnect => {
+                    joining.stop();
                     if let Some(w) = Wlan::open() {
-                        WlanDisconnect(w.handle, &w.interface, None);
+                        unsafe { WlanDisconnect(w.handle, &w.interface, None) };
                     }
-                },
+                }
                 _ => {}
             }
             status(&mut net);
@@ -349,7 +396,10 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                 if let Some(w) = Wlan::open() {
                     unsafe { WlanScan(w.handle, &w.interface, None, None, None) };
                     match w.list() {
-                        Ok(l) => (net.networks, net.blocked) = (l, false),
+                        Ok(l) => {
+                            l.iter().filter(|w| w.connected).for_each(|w| joining.proven(&w.ssid));
+                            (net.networks, net.blocked) = (l, false)
+                        }
                         Err(e) => net.blocked = e == ERROR_ACCESS_DENIED.0,
                     }
                 }
@@ -383,6 +433,31 @@ mod tests {
         assert!(p.contains("<name>a&lt;b&gt;&amp;&quot;c</name>") && p.contains("<keyMaterial>p&amp;&lt;w</keyMaterial>"));
         let open = super::profile("open", "", false);
         assert!(!open.contains("sharedKey") && open.contains(">manual<") && p.contains(">auto<"));
+    }
+    #[test]
+    fn choosing_another_network_keeps_a_password_that_may_be_right() {
+        let mut j = super::Joining::default();
+        let a = j.begin("A", true).unwrap();
+        assert_eq!(j.wanted(a), Some("A"));
+        // B is known, so there is nothing to find out, and nobody looks for A any more.
+        assert_eq!((j.begin("B", false), j.wanted(a)), (None, None));
+        // Back to A, which is known now: whether the password was right is still open.
+        let again = j.begin("A", false).unwrap();
+        assert_eq!((j.wanted(a), j.wanted(again)), (None, Some("A")));
+        // It was wrong, so it goes, and the next one is asked for.
+        j.give_up();
+        assert_eq!(j.wanted(again), None);
+        assert_eq!(j.begin("A", false), None);
+        // A second password for the same network: the first look must not judge it.
+        let (first, second) = (j.begin("A", true).unwrap(), j.begin("A", true).unwrap());
+        assert_eq!((j.wanted(first), j.wanted(second)), (None, Some("A")));
+        // It works, and from then on it is never taken away.
+        j.proven("A");
+        assert_eq!(j.begin("A", false), None);
+        // Leaving, or switching the radio off, is no failure either.
+        let c = j.begin("C", true).unwrap();
+        j.stop();
+        assert_eq!(j.wanted(c), None);
     }
     #[test]
     fn a_network_with_only_wpa3_gets_its_own_profile() {
