@@ -199,11 +199,14 @@ impl App {
                 }
             }
             Ev::Close => self.close(),
-            Ev::Shutdown => self.leave(),
+            Ev::Shutdown => self.leave(true),
         }
     }
 
-    fn message(&mut self, m: Msg) {
+    pub(super) fn message(&mut self, m: Msg) {
+        if matches!(m, Msg::Binned(..)) {
+            self.binning = self.binning.saturating_sub(1);
+        }
         match m {
             Msg::Files(v, at) => {
                 if v.is_empty() {

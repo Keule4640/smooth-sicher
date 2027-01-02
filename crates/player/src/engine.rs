@@ -477,9 +477,10 @@ impl IFileOperationProgressSink_Impl for OnlyBin_Impl {
     }
 }
 /// Into the recycle bin, never gone for good. The player has just let go of the file, so it may take a moment.
-pub fn bin(link: &Link, path: String) {
+/// `true` when `Msg::Binned` will follow.
+pub fn bin(link: &Link, path: String) -> bool {
     let link = link.clone();
-    let _ = std::thread::Builder::new().name("bin".into()).spawn(move || unsafe {
+    let started = std::thread::Builder::new().name("bin".into()).spawn(move || unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let gone = Arc::new(AtomicBool::new(false));
         let go = || -> Result<()> {
@@ -504,6 +505,7 @@ pub fn bin(link: &Link, path: String) {
         CoUninitialize();
         link.send(Msg::Binned(path, gone.load(SeqCst)));
     });
+    started.is_ok()
 }
 /// One file brings its neighbours along, folders what is in them.
 pub fn gather(link: &Link, paths: Vec<String>, add: bool) {

@@ -362,6 +362,8 @@ struct App {
     pictures: HashMap<i64, Rc<Bitmap>>,
     edit: Option<Editing>,
     work: Option<cut::Running>,
+    /// Files on their way into the recycle bin.
+    binning: usize,
     note: Option<Note>,
     /// What is remembered could not be written the last time, and what to say about it.
     unsaved: bool,
@@ -600,6 +602,7 @@ impl App {
                 pictures: HashMap::new(),
                 edit: None,
                 work: None,
+                binning: 0,
                 note: None,
                 unsaved: false,
                 unsaid: None,
