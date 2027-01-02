@@ -2,7 +2,7 @@
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
-use smooth_compose::Align;
+use smooth_compose::{Align, TextStyle};
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
@@ -20,6 +20,10 @@ const START: &str = "start:";
 const SHOT_H: f32 = 34.0;
 const SHOT_GAP: f32 = 6.0;
 pub const SHOT_ROUND: f32 = 10.0;
+/// How wide the words of a notification get, and those of Smooth itself, which go on in a second line.
+const WORDS: f32 = 330.0;
+pub const OWN_WORDS: f32 = 360.0;
+pub const TWO_LINES: f32 = 35.0;
 pub const CODE_SIZE: (f32, f32) = (400.0, 196.0);
 
 /// Lays things out from left to right. Without a painter it only measures.
@@ -682,8 +686,17 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(13.0);
             let body = n.body.replace('\n', " · ");
             let title = n.title.replace('\n', " ");
-            let w = f.sh.measure(&title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
+            // Nobody can read the rest of our own messages anywhere else.
+            let own = n.aumid.is_empty() && n.app == smooth_core::APP;
+            let most = if own { OWN_WORDS } else { WORDS };
+            let long = f.sh.measure(&body, 12.5, 400, None).0;
+            let w = f.sh.measure(&title, 13.5, 600, None).0.max(long).clamp(150.0, most).ceil() + 2.0;
             f.add(w, |ui, r| {
+                if own && long > most {
+                    ui.text(&title, rect(r.x, 5.0, r.w, 20.0), 13.5, 600, c.text);
+                    ui.p.text(&body, rect(r.x, 24.0, r.w, TWO_LINES), TextStyle { size: 12.5, weight: 400, align: Align::Left, color: c.dim, wrap: true });
+                    return;
+                }
                 ui.text(if title.is_empty() { &n.app } else { &title }, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
                 ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
             });

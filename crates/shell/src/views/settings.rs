@@ -135,9 +135,16 @@ impl List<'_, '_, '_> {
             self.ui.toggle(r, ROW_PAD, ROW_RADIUS, on, title, act);
         }
     }
+    /// How wide the choices of a row are: not more than their share of it, unless a word would be cut off.
+    fn choices<'x>(&self, items: impl ExactSizeIterator<Item = &'x str>) -> f32 {
+        let n = items.len() as f32;
+        let word = items.map(|i| self.ui.p.measure(i, 12.5, 600)).fold(0.0, f32::max);
+        let row = self.a.w - 2.0 * ROW_PAD;
+        // Names of screens can be long, and the title needs room as well.
+        ((word + 26.0) * n).min((row * 0.62).max((word + 14.0) * n)).min(row * 0.7)
+    }
     fn pick(&mut self, title: &str, sub: &str, items: &[Pick]) {
-        let w = items.iter().map(|i| self.ui.p.measure(i.0, 12.5, 600)).fold(0.0, f32::max) + 26.0;
-        let w = (w * items.len() as f32).min((self.a.w - 2.0 * ROW_PAD) * 0.62);
+        let w = self.choices(items.iter().map(|i| i.0));
         let Some(q) = self.row(title, sub, w) else { return };
         let r = rect(q.right() - w, q.cy() - 17.0, w, 34.0);
         let v: Vec<_> = items.iter().map(|(l, on, f)| (l.to_string(), *on, Act::Set(f.clone()))).collect();
@@ -172,8 +179,7 @@ impl List<'_, '_, '_> {
         }
     }
     fn choose(&mut self, title: &str, sub: &str, items: &[(String, bool, Act)]) {
-        let w = items.iter().map(|i| self.ui.p.measure(&i.0, 12.5, 600)).fold(0.0, f32::max) + 26.0;
-        let w = (w * items.len() as f32).min((self.a.w - 2.0 * ROW_PAD) * 0.62);
+        let w = self.choices(items.iter().map(|i| i.0.as_str()));
         if let Some(q) = self.row(title, sub, w) {
             self.ui.segments(rect(q.right() - w, q.cy() - 17.0, w, 34.0), items);
         }
@@ -282,7 +288,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
             l.pick(
                 tr("Hide by itself"),
-                tr("Touch the edge of the screen to bring it back"),
+                tr("Touch the screen edge to bring it back"),
                 picks!(cfg.bar.hide, bar.hide; tr("Never") => Hide::Never, tr("When in the way") => Hide::Covered, tr("Always") => Hide::Always),
             );
             match cfg.bar.hide {
@@ -403,11 +409,7 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; "4 s" => 4, "6 s" => 6, "10 s" => 10, "20 s" => 20));
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
-            l.pick(
-                tr("Remind me of a break"),
-                tr("After so many minutes at the computer without one"),
-                picks!(cfg.alerts.rest, alerts.rest; tr("Never") => 0, "45" => 45, "60" => 60, "90" => 90, "120" => 120),
-            );
+            l.pick(tr("Remind me of a break"), tr("After this many minutes at the computer"), picks!(cfg.alerts.rest, alerts.rest; tr("Never") => 0, "45" => 45, "60" => 60, "90" => 90, "120" => 120));
             l.section("T3 Code");
             l.pick(
                 tr("Agents"),
@@ -740,6 +742,23 @@ mod tests {
                 }
             }
         }
+        // What the pill says itself has two lines at most.
+        for t in [
+            tr("If Smooth crashes, it may stay hidden. Start Smooth again to protect it"),
+            tr("It runs as administrator, so Windows does not let others move it."),
+            tr("Connected. The limits appear after its next answer."),
+        ] {
+            let h = sh.measure(t, 12.5, 400, Some(crate::views::bar::OWN_WORDS)).1;
+            if h > crate::views::bar::TWO_LINES {
+                out.push(format!("Pill: {t} ({h:.0} high)"));
+            }
+        }
+        for t in [tr("Smooth Task Manager could not be updated"), tr("Copied things are not remembered for 10 minutes"), tr("Copied things are remembered again")] {
+            let w = sh.measure(t, 13.5, 600, None).0;
+            if w > crate::views::bar::OWN_WORDS {
+                out.push(format!("Pill: {t} ({w:.0} wide)"));
+            }
+        }
         out
     }
     /// The language is the same for the whole program, and other tests read English. So each one gets a program of its own.
@@ -747,7 +766,11 @@ mod tests {
     fn no_text_is_cut_off() {
         if let Ok(t) = std::env::var("SMOOTH_TEST_TONGUE") {
             use smooth_core::i18n::{set, Tongue};
-            set(if t == "de" { Tongue::German } else { Tongue::Polish });
+            set(match t.as_str() {
+                "de" => Tongue::German,
+                "pl" => Tongue::Polish,
+                _ => Tongue::English,
+            });
             let _queue = unsafe {
                 use windows::Win32::System::WinRT::*;
                 let _ = RoInitialize(RO_INIT_SINGLETHREADED);
@@ -759,7 +782,7 @@ mod tests {
             assert!(bad.is_empty(), "{}", bad.join("\n"));
             return;
         }
-        for t in ["de", "pl"] {
+        for t in ["en", "de", "pl"] {
             let run = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "views::settings::tests::no_text_is_cut_off", "--nocapture"])
                 .env("SMOOTH_TEST_TONGUE", t)
