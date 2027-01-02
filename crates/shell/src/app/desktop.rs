@@ -138,12 +138,19 @@ impl App {
     pub fn start_over(&mut self) {
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
         self.grab = crate::input::Grab::None;
+        self.soft = false;
         self.gfx.recover();
         if self.build().is_ok() {
             if self.failed >= GIVE_BACK {
                 self.take_over();
             }
             self.failed = 0;
+            // New windows take clicks, which a bar that stepped aside for a game must not.
+            if self.gone {
+                for s in &self.screens {
+                    s.vanish(true);
+                }
+            }
         } else {
             self.after(Tick::Display, 2000);
             self.failed += 1;
@@ -217,8 +224,8 @@ impl App {
         if q.trim().is_empty() {
             return;
         }
-        self.st.results = crate::search::refresh(&self.st, &q, &self.st.results);
-        self.st.selected = self.st.selected.min(self.st.results.len().saturating_sub(1));
+        let v = crate::search::refresh(&self.st, &q, &self.st.results);
+        crate::search::replace(&mut self.st, v);
     }
 
     /// Exchange pins that cannot be started for the apps they stand for.

@@ -53,10 +53,12 @@ pub enum Msg {
     Name(String, String),
     Recent(Vec<(String, String)>),
     Files(String, Vec<os::files::Hit>),
-    Weather(Option<Weather>),
-    Towns(Vec<Town>),
-    Events(Vec<Event>),
-    Github(Vec<(Date, u8, u32)>),
+    /// These say what was asked for: the settings may be different by now.
+    Weather(Town, Option<Weather>),
+    /// What was typed, and the towns of that name.
+    Towns(String, Vec<Town>),
+    Events(Vec<String>, Vec<Event>),
+    Github(String, Vec<(Date, u8, u32)>),
     Limits(Vec<Plan>, Found),
     /// The threads of T3 Code, if they could be read.
     Agents(Option<Vec<Agent>>),
@@ -322,10 +324,10 @@ pub fn weather(link: &Link, t: &Town) {
         "https://api.open-meteo.com/v1/forecast?latitude={:.3}&longitude={:.3}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=7",
         t.lat, t.lon
     );
-    let link = link.clone();
-    thread("weather", move || link.send(Msg::Weather(os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))));
+    let (link, town) = (link.clone(), t.clone());
+    thread("weather", move || link.send(Msg::Weather(town, os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))));
 }
-pub fn towns(link: &Link, name: &str) {
+pub fn towns(link: &Link, name: String) {
     let lang = if smooth_core::i18n::polish() {
         "pl"
     } else if smooth_core::i18n::german() {
@@ -333,9 +335,12 @@ pub fn towns(link: &Link, name: &str) {
     } else {
         "en"
     };
-    let url = format!("https://geocoding-api.open-meteo.com/v1/search?count=6&language={lang}&name={}", smooth_core::search::encode(name));
+    let url = format!("https://geocoding-api.open-meteo.com/v1/search?count=6&language={lang}&name={}", smooth_core::search::encode(&name));
     let link = link.clone();
-    thread("towns", move || link.send(Msg::Towns(os::web::get(&url).map(|j| feeds::towns(&j)).unwrap_or_default())));
+    thread("towns", move || {
+        let v = os::web::get(&url).map(|j| feeds::towns(&j)).unwrap_or_default();
+        link.send(Msg::Towns(name, v));
+    });
 }
 /// Calendars from last year to next year; a calendar that cannot be fetched keeps its last copy.
 pub fn calendars(link: &Link, urls: Vec<String>) {
@@ -347,7 +352,7 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
         let mut all = vec![];
         for u in &urls {
             let copy = dir.join(format!("{:016x}.ics", hash(u)));
-            let text = match os::web::get(u) {
+            let text = match os::web::fetch(u, 8 << 20, |_| {}).map(|b| unfold(&b)) {
                 Ok(t) if t.contains("BEGIN:VCALENDAR") => {
                     let _ = smooth_core::store::write_atomic(&copy, t.as_bytes());
                     t
@@ -357,8 +362,26 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
             all.extend(ics::events(&text, today.add(-60), today.add(370), &to_local));
         }
         all.sort_by_key(|e| e.start);
-        link.send(Msg::Events(all));
+        link.send(Msg::Events(urls, all));
     });
+}
+/// The text of a calendar. Long lines go on after a line break and a blank, and some programs break them in the middle of a
+/// letter, so they are put together before the bytes become text.
+fn unfold(b: &[u8]) -> String {
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\n' && matches!(b.get(i + 1), Some(b' ' | b'\t')) {
+            if out.last() == Some(&b'\r') {
+                out.pop();
+            }
+            i += 2;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 fn hash(s: &str) -> u64 {
     s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
@@ -368,10 +391,10 @@ pub fn github(link: &Link, user: &str) {
         return;
     }
     let url = format!("https://github.com/users/{user}/contributions");
-    let link = link.clone();
+    let (link, user) = (link.clone(), user.to_string());
     thread("github", move || {
         if let Ok(t) = os::web::get(&url) {
-            link.send(Msg::Github(feeds::contributions(&t)));
+            link.send(Msg::Github(user, feeds::contributions(&t)));
         }
     });
 }
@@ -510,6 +533,12 @@ pub fn choose_icon(link: &Link, id: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_line_may_be_folded_inside_a_letter() {
+        assert_eq!(unfold(b"SUMMARY:M\xc3\r\n \xbcll\r\nEND:VEVENT\r\n"), "SUMMARY:Müll\r\nEND:VEVENT\r\n");
+        assert_eq!(unfold(b"SUMMARY:M\xc3\n\t\xbcll\n  raus\n"), "SUMMARY:Müll raus\n");
+        assert_eq!(unfold(b""), "");
+    }
     #[test]
     fn a_picture_that_cannot_be_saved_says_why() {
         let p = Pixels { w: 2, h: 1, bgra: vec![255; 8] };

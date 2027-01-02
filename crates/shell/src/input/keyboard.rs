@@ -4,9 +4,8 @@ use super::*;
 impl App {
     // The keyboard.
 
-    pub(super) fn key_down(&mut self, k: u16) {
+    pub(super) fn key_down(&mut self, k: u16, ctrl: bool, shift: bool) {
         let k = VIRTUAL_KEY(k);
-        let (ctrl, shift) = (win::held(VK_CONTROL), win::held(VK_SHIFT));
         if self.shown.panel.is_none() && self.shown.menu.is_none() {
             return;
         }
@@ -41,6 +40,8 @@ impl App {
                 }
                 return;
             }
+            // What lies behind a menu must not be started by an Enter meant for the menu.
+            VK_RETURN if menu && self.focus.is_none() => return,
             VK_RETURN if self.focus.is_none() => {
                 if searching {
                     let hit = self.st.results.get(self.st.selected).cloned();
@@ -60,7 +61,7 @@ impl App {
             VK_APPS | VK_F10 if (k == VK_APPS || shift) && !menu => return self.press_focus(true),
             _ => {}
         }
-        if let (Some(f), None) = (self.st.field, self.focus) {
+        if let (Some(f), None, false) = (self.st.field, self.focus, menu) {
             if self.edit_key(f, k, ctrl, shift) {
                 self.edited(f);
             }

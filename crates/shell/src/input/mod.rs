@@ -78,7 +78,7 @@ impl App {
             // Letting go ourselves also reports this, perhaps after the next press.
             Ev::Lost if !win::captured() => self.let_go(),
             Ev::Wheel(h, d, x, y) => self.wheel(h, d, x, y),
-            Ev::Key(k) => self.key_down(k),
+            Ev::Key(k, ctrl, shift) => self.key_down(k, ctrl, shift),
             Ev::Char(c) => self.typed(c),
             _ => {}
         }
@@ -90,6 +90,8 @@ impl App {
         let Some(n) = self.index(h) else { return };
         match at {
             Some((x, y)) => {
+                // The mouse itself says nothing while another program drags.
+                self.last = (self.screens[n].m.x + x, self.screens[n].m.y + y);
                 self.at_the_edge(n);
                 let (x, y) = self.screens[n].point(x, y);
                 let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));

@@ -261,6 +261,8 @@ impl App {
             win::capture(None);
             return self.let_go();
         }
+        // Another button while one is held: what was being moved stays where it is.
+        self.let_go();
         let (x, y) = self.screens[n].point(x, y);
         self.point(n, Some((x, y)));
         self.hide_tip();

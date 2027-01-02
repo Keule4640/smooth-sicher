@@ -268,7 +268,7 @@ impl App {
             Tick::Towns => {
                 let q = self.st.draft(Field::Town).trim().to_string();
                 if q.chars().count() >= 2 {
-                    jobs::towns(&self.link, &q);
+                    jobs::towns(&self.link, q);
                 }
             }
             Tick::Rescan => {

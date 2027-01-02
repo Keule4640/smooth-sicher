@@ -30,7 +30,8 @@ pub enum Ev {
     /// The mouse was taken away in the middle of a drag.
     Lost,
     Wheel(isize, i32, i32, i32),
-    Key(u16),
+    /// The key, and whether Ctrl and Shift were down with it.
+    Key(u16, bool, bool),
     Char(char),
     Active(isize, bool),
     /// The shell hook: code and window.
@@ -133,7 +134,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => push(Ev::Press(me, Button::Left, x, y)),
             WM_RBUTTONDOWN => push(Ev::Press(me, Button::Right, x, y)),
-            WM_MBUTTONDOWN => push(Ev::Press(me, Button::Middle, x, y)),
+            WM_MBUTTONDOWN | WM_MBUTTONDBLCLK => push(Ev::Press(me, Button::Middle, x, y)),
             WM_LBUTTONUP => push(Ev::Release(me, Button::Left, x, y)),
             WM_RBUTTONUP => push(Ev::Release(me, Button::Right, x, y)),
             WM_MBUTTONUP => push(Ev::Release(me, Button::Middle, x, y)),
@@ -151,7 +152,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             }
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
             WM_KEYDOWN | WM_SYSKEYDOWN => {
-                push(Ev::Key(w.0 as u16));
+                push(Ev::Key(w.0 as u16, held(VK_CONTROL), held(VK_SHIFT)));
                 // Alt+F4 must reach nobody, F10 must not open a menu.
                 if m == WM_KEYDOWN {
                     return LRESULT(0);

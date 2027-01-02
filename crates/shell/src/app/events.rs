@@ -71,6 +71,10 @@ impl App {
             Ev::Ending => {
                 self.screen_time();
                 self.save();
+                // Kept in mind, because the session may go on after all.
+                if let Some(m) = self.mode_was {
+                    power::set_mode(m);
+                }
             }
             Ev::Call(Call::Quit) => self.quit(),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
@@ -111,7 +115,9 @@ impl App {
     pub fn expect(&mut self) {
         let known = self.st.wins.iter().filter(|w| !w.minimized).map(|w| w.hwnd).collect();
         let holder = wins::foreground();
-        self.passing = Some(Passing { holder, before: self.before, known });
+        // A command starts several things, and the first has closed the panel already.
+        let before = if self.before != 0 { self.before } else { self.passing.as_ref().map_or(0, |p| p.before) };
+        self.passing = Some(Passing { holder, before, known });
         // Started from the bar, the keyboard is with another program, where somebody may go on typing.
         let ours = self.screens.iter().any(|s| s.input == holder);
         self.later(Tick::Passing, if ours { 15_000 } else { 5000 });
@@ -208,6 +214,10 @@ impl App {
                 // While a slider is being dragged it knows better.
                 let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_), ..));
                 if !mine && st.sound != s {
+                    // The old output would go on being listened to, and be silent.
+                    if self.listening && st.sound.device != s.device {
+                        audio::listen(self.link.post(Msg::Levels));
+                    }
                     st.sound = s;
                     self.dirty |= topic::SOUND;
                 }
@@ -337,13 +347,14 @@ impl App {
             }
             Msg::Files(q, v) => {
                 if st.draft(Field::Search).trim() == q {
-                    st.results.retain(|h| !matches!(h.icon, IconRef::File(_)));
-                    st.results.extend(v.iter().map(crate::search::file_hit));
-                    crate::search::sort(&mut st.results);
+                    crate::search::add_files(st, &v);
                     self.dirty |= topic::SEARCH;
                 }
             }
-            Msg::Weather(w) => match w {
+            Msg::Weather(town, _) if st.cfg.weather.town.as_ref() != Some(&town) => {}
+            Msg::Events(urls, _) if st.cfg.feeds.calendars != urls => {}
+            Msg::Github(user, _) if st.cfg.feeds.github != user => {}
+            Msg::Weather(_, w) => match w {
                 Some(w) => {
                     st.weather = Some(w);
                     self.dirty |= topic::WEATHER;
@@ -351,15 +362,17 @@ impl App {
                 // Perhaps there is no network yet.
                 None => self.later(Tick::Weather, 60_000),
             },
-            Msg::Towns(v) => {
-                st.towns = v;
-                self.dirty |= topic::VIEW;
+            Msg::Towns(q, v) => {
+                if st.draft(Field::Town).trim() == q {
+                    (st.towns, st.towns_for) = (v, q);
+                    self.dirty |= topic::VIEW;
+                }
             }
-            Msg::Events(v) => {
+            Msg::Events(_, v) => {
                 st.events = v;
                 self.dirty |= topic::AGENDA;
             }
-            Msg::Github(v) => {
+            Msg::Github(_, v) => {
                 st.github = v;
                 self.dirty |= topic::GITHUB;
             }
