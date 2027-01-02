@@ -121,6 +121,13 @@ impl Machine {
             }
         }
     }
+    /// Windows holds this key down, whatever we remember: the release we kept it for was lost, and it has been pressed since where
+    /// we could not see it. So this release belongs to Windows, or the key would stay down.
+    fn known(&mut self, vk: u16, down: bool, held: impl Fn(VIRTUAL_KEY) -> bool) {
+        if !down && held(VIRTUAL_KEY(vk)) {
+            self.eaten[vk as usize & 255] = false;
+        }
+    }
     /// A release has to go where the press went. If Windows saw one and not the other, the key
     /// would stay down for every program.
     fn step(&mut self, vk: u16, down: bool, on: &On) -> Verdict {
@@ -270,6 +277,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         SNIP.store(GetTickCount64(), Relaxed);
                     }
                     m.fresh(k.vkCode as u16, down, held);
+                    m.known(k.vkCode as u16, down, held);
                     m.agree(k.vkCode as u16, Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) });
                     if on.switching && !m.alt && !held(VK_MENU) {
                         // Alt was released where we could not see it.
@@ -433,6 +441,7 @@ mod tests {
     fn heard(m: &mut Machine, held: &[u16], key: (u16, bool)) -> Verdict {
         let is = |v: VIRTUAL_KEY| held.contains(&v.0);
         m.fresh(key.0, key.1, is);
+        m.known(key.0, key.1, is);
         m.agree(key.0, Held { win: is(VK_LWIN) || is(VK_RWIN), alt: is(VK_LMENU), shift: is(VK_LSHIFT), ctrl: is(VK_LCONTROL) });
         m.step(key.0, key.1, &ALL)
     }
@@ -450,6 +459,24 @@ mod tests {
         run(&mut m, &ALL, &[(LWIN, true), (0x33, true)]);
         heard(&mut m, &[], (LWIN, true));
         assert_eq!(heard(&mut m, &[LWIN], (0x33, true)), Verdict { swallow: true, mask: false, key: Some(Key::App(2, false)) });
+        assert!(heard(&mut m, &[LWIN], (0x33, false)).swallow);
+    }
+    #[test]
+    fn no_key_stays_down_after_a_window_of_an_administrator() {
+        let mut m = Machine::default();
+        // Win+3 brings it up, and both are let go where we cannot see it.
+        heard(&mut m, &[], (LWIN, true));
+        assert!(heard(&mut m, &[LWIN], (0x33, true)).swallow);
+        // There 3 is pressed, and let go in an ordinary window. Windows saw it go down.
+        assert_eq!(heard(&mut m, &[0x33], (0x33, false)), Verdict::default());
+        // The same while it repeats here first.
+        heard(&mut m, &[], (LWIN, true));
+        heard(&mut m, &[LWIN], (0x33, true));
+        heard(&mut m, &[0x33], (0x33, true));
+        assert!(!heard(&mut m, &[0x33], (0x33, false)).swallow);
+        // A press that Windows never saw keeps its release to itself.
+        heard(&mut m, &[], (LWIN, true));
+        heard(&mut m, &[LWIN], (0x33, true));
         assert!(heard(&mut m, &[LWIN], (0x33, false)).swallow);
     }
     #[test]
