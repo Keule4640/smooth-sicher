@@ -19,6 +19,19 @@ const DAYS: [&[&str]; 7] = [
     &["sunday", "sun", "niedziela", "niedzielę", "niedziele", "nd", "sonntag", "so"],
 ];
 
+/// The short names of the days in German, from Monday.
+const SHORT_DE: [&str; 7] = ["mo", "di", "mi", "do", "fr", "sa", "so"];
+
+/// `Samstag` or `24.12.`, after which an "am" before it means "on" and not the morning.
+fn german_day(tok: &str, german: bool) -> bool {
+    let t = tok.trim_matches([',', ';']).to_lowercase();
+    let number = |n: Option<&str>| n.is_some_and(|n| matches!(n.len(), 1 | 2) && n.bytes().all(|b| b.is_ascii_digit()));
+    let mut parts = t.split('.');
+    ["montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag", "sonntag"].contains(&t.as_str())
+        || german && SHORT_DE.contains(&t.as_str())
+        || number(parts.next()) && number(parts.next()) && parts.next().is_some()
+}
+
 fn time(tok: &str) -> Option<i64> {
     let t = tok.to_lowercase();
     let (body, pm) = if let Some(b) = t.strip_suffix("pm") {
@@ -43,6 +56,9 @@ fn time(tok: &str) -> Option<i64> {
 }
 
 pub fn parse(text: &str, today: Date) -> Option<Entry> {
+    read(text, today, crate::i18n::german())
+}
+fn read(text: &str, today: Date, german: bool) -> Option<Entry> {
     let mut day = today;
     let mut minutes = None;
     let mut words: Vec<&str> = Vec::new();
@@ -54,7 +70,7 @@ pub fn parse(text: &str, today: Date) -> Option<Entry> {
         i += 1;
         if minutes.is_none() {
             // "3 pm"
-            if let Some(next) = toks.get(i).map(|t| t.to_lowercase()).filter(|t| t == "pm" || t == "am") {
+            if let Some(next) = toks.get(i).map(|t| t.to_lowercase()).filter(|t| t == "pm" || t == "am" && !toks.get(i + 1).is_some_and(|d| german_day(d, german))) {
                 if let Some(m) = time(&format!("{low}{next}")) {
                     minutes = Some(m);
                     i += 1;
@@ -186,5 +202,16 @@ mod tests {
         ] {
             assert_eq!(duration(s).unwrap_or(0), v, "{s}");
         }
+    }
+    #[test]
+    fn am_before_a_german_day_is_no_time() {
+        let t = Date::new(2026, 12, 24); // Thursday
+        let p = |s: &str| read(s, t, false).map(|e| (e.title, e.day, e.minutes));
+        assert_eq!(p("Party um 12:30 am Samstag"), Some(("Party".into(), t.add(2), Some(750))));
+        assert_eq!(p("Team 2 am Freitag"), Some(("Team 2".into(), t.add(1), None)));
+        assert_eq!(p("Essen 12:30 am 24.12."), Some(("Essen am 24.12.".into(), t, Some(750))));
+        assert_eq!(p("Flight 3 am Monday"), Some(("Flight".into(), t.add(4), Some(180))));
+        assert_eq!(p("Flight 12:30 am"), Some(("Flight".into(), t, Some(30))));
+        assert_eq!(read("Party 12:30 am Sa", t, true).map(|e| (e.title, e.day, e.minutes)), Some(("Party".into(), t.add(2), Some(750))));
     }
 }
