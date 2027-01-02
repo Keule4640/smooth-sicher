@@ -32,6 +32,25 @@ fn german_day(tok: &str, german: bool) -> bool {
         || number(parts.next()) && number(parts.next()) && parts.next().is_some()
 }
 
+/// The day whose short name stands at `i`. Some of them are ordinary words in German too ("so", "To Do"), so one counts only
+/// when it is written like a name, or when a time or an "am" beside it leaves no doubt.
+fn short_day(toks: &[&str], i: usize) -> Option<usize> {
+    let bare = |i: usize| toks.get(i).map(|t| t.trim_matches([',', ';']));
+    let tok = bare(i)?;
+    let day = SHORT_DE.iter().position(|d| tok.eq_ignore_ascii_case(d))?;
+    let is = |i: usize, word: &str| bare(i).is_some_and(|t| t.eq_ignore_ascii_case(word));
+    let clock = |i: usize| bare(i).is_some_and(|t| time(t).is_some());
+    let before = i.wrapping_sub(1);
+    if tok.starts_with(char::is_uppercase) && tok.ends_with(char::is_lowercase) {
+        return (!is(before, "to")).then_some(day);
+    }
+    // "so um 15:00" is about three, and "15:00 so wie immer" no Sunday either.
+    let so = tok.eq_ignore_ascii_case("so");
+    let after = clock(i + 1) || !so && is(i + 1, "um") && clock(i + 2);
+    let ends = (clock(before) || is(before, "uhr") || is(before, "am")) && (!so || i + 1 == toks.len());
+    (after || ends).then_some(day)
+}
+
 fn time(tok: &str) -> Option<i64> {
     let t = tok.to_lowercase();
     let (body, pm) = if let Some(b) = t.strip_suffix("pm") {
@@ -92,7 +111,7 @@ fn read(text: &str, today: Date, german: bool) -> Option<Entry> {
                 "today" | "heute" | "dzisiaj" | "dziś" | "dzis" => Some(today),
                 "tomorrow" | "morgen" | "jutro" => Some(today.add(1)),
                 "pojutrze" | "übermorgen" | "uebermorgen" => Some(today.add(2)),
-                _ => DAYS.iter().zip(SHORT_DE).position(|(n, de)| n.contains(&low.as_str()) || german && low == de).map(|wd| {
+                _ => DAYS.iter().position(|n| n.contains(&low.as_str())).or_else(|| short_day(&toks, i - 1).filter(|_| german)).map(|wd| {
                     let ahead = (wd as i64 - today.weekday() as i64).rem_euclid(7);
                     today.add(if ahead == 0 { 7 } else { ahead })
                 }),
@@ -222,12 +241,40 @@ mod tests {
         assert_eq!(p("Zadzwonić do mamy", false), Some(("Zadzwonić do mamy".into(), t)));
         assert_eq!(p("do homework tomorrow", false), Some(("do homework".into(), t.add(1))));
         assert_eq!(p("Zahnarzt am Mo", true), Some(("Zahnarzt".into(), t.add(4))));
-        assert_eq!(p("Essen so", true), Some(("Essen".into(), t.add(3))));
+        assert_eq!(p("Essen So", true), Some(("Essen".into(), t.add(3))));
         // Whole words and the short ones of the other languages everywhere.
         for german in [false, true] {
             assert_eq!(p("Zahnarzt am Montag", german), Some(("Zahnarzt".into(), t.add(4))));
             assert_eq!(p("Dentist on Mon", german), Some(("Dentist".into(), t.add(4))));
             assert_eq!(p("Dentysta w pt", german), Some(("Dentysta".into(), t.add(1))));
+        }
+    }
+    #[test]
+    fn short_german_days_that_are_also_words() {
+        let t = Date::new(2026, 12, 24); // Thursday
+        let p = |s: &str| read(s, t, true).map(|e| (e.title, e.day, e.minutes));
+        for plain in ["Kuchen backen so wie Oma", "essen so um 15", "so geht das", "To Do Liste", "to do aufräumen", "do homework", "pasta di mama", "mi casa", "TO DO"] {
+            assert_eq!(p(plain), Some((plain.into(), t, None)), "{plain}");
+        }
+        assert_eq!(p("Kuchen 15:00 so wie Oma"), Some(("Kuchen so wie Oma".into(), t, Some(900))));
+        assert_eq!(p("Kuchen so um 15:00"), Some(("Kuchen so".into(), t, Some(900))), "about three");
+        for (text, ahead) in [
+            ("Zahnarzt Do 15:00", 7),
+            ("Zahnarzt do 15:00", 7),
+            ("Zahnarzt do, 15:00 Uhr", 7),
+            ("Zahnarzt do um 15:00", 7),
+            ("Zahnarzt 15:00 Uhr do", 7),
+            ("Zahnarzt am do 15:00", 7),
+            ("Zahnarzt so 15:00", 3),
+            ("Zahnarzt 15:00 So", 3),
+            ("Zahnarzt 15:00 so", 3),
+            ("mi 15:00 Zahnarzt", 6),
+            ("MO 15:00 Zahnarzt", 4),
+        ] {
+            assert_eq!(p(text), Some(("Zahnarzt".into(), t.add(ahead), Some(900))), "{text}");
+        }
+        for (text, ahead) in [("Zahnarzt Di", 5), ("Zahnarzt am di", 5), ("Zahnarzt am Mo", 4), ("Fr Zahnarzt", 1), ("Zahnarzt am so", 3)] {
+            assert_eq!(p(text), Some(("Zahnarzt".into(), t.add(ahead), None)), "{text}");
         }
     }
     #[test]
