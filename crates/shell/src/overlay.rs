@@ -326,12 +326,11 @@ impl Overlay {
         let first = self.bar.is_empty();
         let unseen = std::mem::take(&mut self.unseen);
 
-        let mut old = std::mem::take(&mut self.bar);
         for (i, r) in &places {
             let what = panel.as_ref().map(|p| &p.what).filter(|_| grown.is_some_and(|(owner, _)| owner == *i)).cloned().unwrap_or(What::Island(*i));
-            match old.iter().position(|b| b.0 == *i) {
+            match self.bar.iter().position(|b| b.0 == *i) {
                 Some(k) => {
-                    let (_, mut s) = old.remove(k);
+                    let (_, mut s) = self.bar.remove(k);
                     let held = shown.held.is_some_and(|h| h.0 == *i);
                     let opens = matches!(s.what, What::Island(_)) && !matches!(what, What::Island(_));
                     // Growing swings a little, going back does not.
@@ -340,37 +339,54 @@ impl Overlay {
                         None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
                         _ => motion.panel(),
                     };
-                    s.update(&cx, &what, *r, dirty, spring)?;
-                    if opens || held {
-                        s.glass.lift(0.0, motion.feedback())?;
-                        // Panels lie above the other islands.
-                        if let Some((_, c)) = self.carriers.iter().find(|c| c.0 == *i) {
-                            self.bars.Children()?.Remove(&c.visual)?;
-                            self.bars.Children()?.InsertAtTop(&c.visual)?;
+                    // Painting can fail at any time; the island stays, or its glass would be left behind.
+                    let done = (|| -> Result<()> {
+                        s.update(&cx, &what, *r, dirty, spring)?;
+                        if opens || held {
+                            s.glass.lift(0.0, motion.feedback())?;
+                            // Panels lie above the other islands.
+                            if let Some((_, c)) = self.carriers.iter().find(|c| c.0 == *i) {
+                                self.bars.Children()?.Remove(&c.visual)?;
+                                self.bars.Children()?.InsertAtTop(&c.visual)?;
+                            }
                         }
-                    }
-                    if *i == Island::Apps {
-                        s.page.turn(&cx, panel.as_ref().is_some_and(|p| p.what == What::Start))?;
-                    }
+                        if *i == Island::Apps {
+                            s.page.turn(&cx, panel.as_ref().is_some_and(|p| p.what == What::Start))?;
+                        }
+                        Ok(())
+                    })();
                     self.bar.push((*i, s));
+                    done?;
                 }
                 None => {
-                    let s = Surface::new(&cx, &self.style, size, &what, *r, edge)?;
-                    let c = Carrier::new(&self.gfx, &s.glass)?;
-                    self.bars.Children()?.InsertAtTop(&c.visual)?;
-                    if first || !self.side.shows(*i) {
-                        c.stow()?;
-                        s.glass.show()?;
-                    } else {
-                        s.glass.pop_in(px(*r, self.scale).center_point(), motion.popover())?;
+                    let made = (|| -> Result<_> {
+                        let s = Surface::new(&cx, &self.style, size, &what, *r, edge)?;
+                        let c = Carrier::new(&self.gfx, &s.glass)?;
+                        if first || !self.side.shows(*i) {
+                            c.stow()?;
+                            s.glass.show()?;
+                        } else {
+                            s.glass.pop_in(px(*r, self.scale).center_point(), motion.popover())?;
+                        }
+                        self.bars.Children()?.InsertAtTop(&c.visual)?;
+                        Ok((s, c))
+                    })();
+                    if first && made.is_err() {
+                        // They come out together, so the next try starts over.
+                        self.bar.clear();
+                        for (_, c) in self.carriers.drain(..) {
+                            let _ = self.bars.Children().and_then(|b| b.Remove(&c.visual));
+                        }
                     }
+                    let (s, c) = made?;
                     self.carriers.push((*i, c));
                     self.bar.push((*i, s));
                 }
             }
         }
-        for (i, s) in old {
-            s.glass.pop_out(motion.popover())?;
+        let gone = self.bar.len() - places.len();
+        for (i, s) in self.bar.drain(..gone).collect::<Vec<_>>() {
+            let _ = s.glass.pop_out(motion.popover());
             let c = self.carriers.iter().position(|c| c.0 == i).map(|k| self.carriers.remove(k).1);
             self.leaving.push((s, c));
         }

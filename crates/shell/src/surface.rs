@@ -839,7 +839,7 @@ impl Surface {
                 self.glass.pin(&next.above, next.size.w, next.size.h)?;
                 next.ring = Some(f);
             }
-            next.paint(cx, &self.glass, what, r, false)?;
+            next.paint(cx, &self.glass, what, r, false).inspect_err(|_| next.remove(&self.glass))?;
             let (out, into) = (cx.motion.content_out(), cx.motion.content_in());
             if !into.is_zero() {
                 let (ax, ay) = self.glass.anchor();
@@ -866,7 +866,8 @@ impl Surface {
             p.remove(&self.glass);
         }
         let mut next = Page::new(cx, &self.glass)?;
-        next.paint(cx, &self.glass, &self.what, self.rect, false)?;
+        // Half a page would stay on the glass, above the one that is kept.
+        next.paint(cx, &self.glass, &self.what, self.rect, false).inspect_err(|_| next.remove(&self.glass))?;
         if let (Some(b), Some(old)) = (&mut next.body, &self.page.body) {
             b.resume(cx, &self.what, old.scroll)?;
         }
