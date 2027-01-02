@@ -258,21 +258,28 @@ pub fn subtitles(text: &str) -> Vec<Cue> {
 }
 /// Without `<i>` and `{\an8}`.
 pub fn plain(s: &str) -> String {
-    let (mut out, mut rest) = (String::new(), s);
-    while let Some(i) = rest.find(['<', '{']) {
-        let (before, tag) = rest.split_at(i);
-        out.push_str(before);
-        let end = if tag.starts_with('<') { '>' } else { '}' };
+    // Where the next `c` is. Remembered until it is passed: a long line full of `<` would take for ever.
+    fn next(s: &str, from: usize, c: char, seen: &mut Option<usize>) -> Option<usize> {
+        if seen.is_none_or(|n| n < from) {
+            *seen = Some(s[from..].find(c).map_or(s.len(), |n| n + from));
+        }
+        seen.filter(|n| *n < s.len())
+    }
+    let (mut out, mut at) = (String::new(), 0);
+    let (mut angle, mut curly, mut colon) = (None, None, None);
+    while let Some(i) = s[at..].find(['<', '{']).map(|i| at + i) {
+        out.push_str(&s[at..i]);
+        let end = if s[i..].starts_with('<') { next(s, i, '>', &mut angle) } else { next(s, i, '}', &mut curly) };
         // Only what is closed again is a tag: "I <3 you" is not.
-        match tag.find(end) {
-            Some(n) if !tag[1..].starts_with(|c: char| c.is_ascii_digit() || c.is_whitespace()) || tag[1..n].contains(':') => rest = &tag[n + 1..],
+        at = match end {
+            Some(n) if !s[i + 1..].starts_with(|c: char| c.is_ascii_digit() || c.is_whitespace()) || next(s, i + 1, ':', &mut colon).is_some_and(|c| c < n) => n + 1,
             _ => {
-                out.push_str(&tag[..1]);
-                rest = &tag[1..];
+                out.push_str(&s[i..i + 1]);
+                i + 1
             }
         }
     }
-    out.push_str(rest);
+    out.push_str(&s[at..]);
     out.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ").trim().to_string()
 }
 pub fn said(cues: &[Cue], at: f64) -> String {
@@ -416,6 +423,40 @@ mod tests {
     fn tags_and_hearts() {
         assert_eq!(plain("I <3 you > me"), "I <3 you > me");
         assert_eq!(plain("<b>x</b> {\\an8}<00:01.000>y {"), "x y {");
+    }
+    #[test]
+    fn tags_are_found_in_one_go() {
+        // Looks for the end of each tag anew: simple, and far too slow for a long line.
+        fn simple(s: &str) -> String {
+            let (mut out, mut rest) = (String::new(), s);
+            while let Some(i) = rest.find(['<', '{']) {
+                let (before, tag) = rest.split_at(i);
+                out.push_str(before);
+                match tag.find(if tag.starts_with('<') { '>' } else { '}' }) {
+                    Some(n) if !tag[1..].starts_with(|c: char| c.is_ascii_digit() || c.is_whitespace()) || tag[1..n].contains(':') => rest = &tag[n + 1..],
+                    _ => {
+                        out.push_str(&tag[..1]);
+                        rest = &tag[1..];
+                    }
+                }
+            }
+            (out + rest).trim().to_string()
+        }
+        let (mut x, signs) = (7u32, ['<', '>', '{', '}', ':', '3', ' ', 'b', 'ü', '/']);
+        for _ in 0..50_000 {
+            let s: String = (0..12)
+                .map(|_| {
+                    x = x.wrapping_mul(1664525).wrapping_add(1013904223);
+                    signs[(x >> 16) as usize % signs.len()]
+                })
+                .collect();
+            assert_eq!(plain(&s), simple(&s), "{s:?}");
+        }
+        for s in ["<".repeat(1_000_000), "<1".repeat(500_000) + ">", "{ ".repeat(500_000) + "}"] {
+            let start = std::time::Instant::now();
+            assert_eq!(plain(&s), s);
+            assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+        }
     }
     #[test]
     fn any_encoding() {
