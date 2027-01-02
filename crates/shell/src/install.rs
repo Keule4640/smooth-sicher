@@ -153,8 +153,10 @@ pub fn uninstall() -> Done {
         return Ok(());
     }
     let to = home().join("smooth.exe");
-    call(Call::Quit);
-    std::thread::sleep(Duration::from_millis(1500));
+    // It saves its lists and gives the taskbar back, which takes as long as Explorer does.
+    if let Some(pid) = call(Call::Quit) {
+        crate::guard::ended(pid, Duration::from_secs(10));
+    }
     taskbar::restore();
     let _ = claude_undo();
     if smooth_player::install::is_there() && ask(tr("Remove Smooth Player too? Your videos and music stay, its history and favourites go."), MB_YESNO | MB_ICONQUESTION) == IDYES {
@@ -183,14 +185,13 @@ pub fn uninstall() -> Done {
     }
     if exe() == to {
         crate::update::clean();
-        // A running program cannot delete itself, but it can be moved. No hidden command is needed
-        // for that: it goes to the folder for temporary files, which Windows can clear.
-        util::move_away(&to, &format!("smooth-removed-{}.exe", std::process::id())).map_err(wrong)?;
-        let _ = std::fs::remove_dir(home());
-    } else {
-        let _ = std::fs::remove_file(&to);
-        let _ = std::fs::remove_dir(home());
     }
+    if std::fs::remove_file(&to).is_err() && to.exists() {
+        // A program that runs cannot be deleted, and that may also be the one that looks after the taskbar. But it can be moved.
+        // No hidden command is needed for that: it goes to the folder for temporary files, which Windows can clear.
+        util::move_away(&to, &format!("smooth-removed-{}.exe", std::process::id())).map_err(wrong)?;
+    }
+    let _ = std::fs::remove_dir(home());
     Ok(())
 }
 
