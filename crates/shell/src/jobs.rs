@@ -352,7 +352,7 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
         let mut all = vec![];
         for u in &urls {
             let copy = dir.join(format!("{:016x}.ics", hash(u)));
-            let text = match os::web::get(u) {
+            let text = match os::web::fetch(u, 8 << 20, |_| {}).map(|b| unfold(&b)) {
                 Ok(t) if t.contains("BEGIN:VCALENDAR") => {
                     let _ = smooth_core::store::write_atomic(&copy, t.as_bytes());
                     t
@@ -364,6 +364,24 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
         all.sort_by_key(|e| e.start);
         link.send(Msg::Events(urls, all));
     });
+}
+/// The text of a calendar. Long lines go on after a line break and a blank, and some programs break them in the middle of a
+/// letter, so they are put together before the bytes become text.
+fn unfold(b: &[u8]) -> String {
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\n' && matches!(b.get(i + 1), Some(b' ' | b'\t')) {
+            if out.last() == Some(&b'\r') {
+                out.pop();
+            }
+            i += 2;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 fn hash(s: &str) -> u64 {
     s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
@@ -515,6 +533,12 @@ pub fn choose_icon(link: &Link, id: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_line_may_be_folded_inside_a_letter() {
+        assert_eq!(unfold(b"SUMMARY:M\xc3\r\n \xbcll\r\nEND:VEVENT\r\n"), "SUMMARY:Müll\r\nEND:VEVENT\r\n");
+        assert_eq!(unfold(b"SUMMARY:M\xc3\n\t\xbcll\n  raus\n"), "SUMMARY:Müll raus\n");
+        assert_eq!(unfold(b""), "");
+    }
     #[test]
     fn a_picture_that_cannot_be_saved_says_why() {
         let p = Pixels { w: 2, h: 1, bgra: vec![255; 8] };
