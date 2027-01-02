@@ -39,6 +39,15 @@ fn icon(s: &str) -> String {
         _ => path(s),
     }
 }
+/// Both are in the folder of one maker below the programs of this computer.
+fn same_maker(a: &str, b: &str) -> bool {
+    let maker = |p: &str| {
+        let mut v = p.split('\\').map(String::from);
+        let (_, programs, maker, _) = (v.next()?, v.next()?, v.next()?, v.next()?);
+        programs.starts_with("program files").then_some(maker)
+    };
+    maker(a).is_some_and(|m| Some(m) == maker(b))
+}
 fn inside(file: &str, folder: &str) -> bool {
     file.strip_prefix(folder).is_some_and(|r| r.starts_with('\\'))
 }
@@ -47,6 +56,9 @@ fn shared(folder: &str) -> bool {
     let all = ["program files", "program files (x86)", "programs", "programdata", "common files", "windows", "users", "appdata", "local", "roaming", "games", "package cache"];
     let v: Vec<&str> = folder.split('\\').collect();
     v.len() < 2 || v.len() == 3 && v[1] == "users" || v.last().is_some_and(|l| all.contains(l)) || v[1] == "windows"
+}
+fn fold_all(s: &str) -> String {
+    s.chars().flat_map(|c| fold(c).to_lowercase()).collect()
 }
 /// The name without what changes from version to version: `7-Zip 24.08 (x64)` → `7-zip`.
 fn plain(name: &str) -> String {
@@ -95,6 +107,8 @@ impl Entries {
     }
     /// The entry that belongs to an app. `file` is its program, or nothing if it only borrows somebody else's.
     pub fn find(&self, name: &str, file: &str) -> Option<&Entry> {
+        // With a number in its name it is that version and no other.
+        let any = plain(name) == fold_all(name);
         let (file, name) = (path(file), plain(name));
         let score = |k: &Known| {
             let mut s = (!name.is_empty() && k.name == name) as usize * 1000;
@@ -102,7 +116,7 @@ impl Entries {
                 return s;
             }
             // It says where it is, and this is somewhere else: another version, or only the same name.
-            if !k.place.is_empty() && !k.vague && !inside(&file, &k.place) && k.icon != file {
+            if !k.place.is_empty() && !k.vague && !inside(&file, &k.place) && k.icon != file && !(any && same_maker(&file, &k.place)) {
                 return 0;
             }
             if k.icon == file {
@@ -209,6 +223,11 @@ mod tests {
         // A second version that was only unpacked.
         assert_eq!(found(&l, "Blender 4.3", r"D:\Portable\Blender 4.3\blender.exe"), None);
         assert_eq!(found(&l, "Blender 4.2", r"C:\Program Files\Blender 4.2\blender.exe"), Some("Blender 4.2"));
+        // Some keep the uninstaller in a folder of its own, beside the program.
+        let l2 = [e("Maker App 11.0.9", r"C:\Program Files\Maker\Installer2\App.{1}", r"C:\Program Files\Maker\Installer2\a.dll,0", "un.exe")];
+        assert_eq!(found(&l2, "Maker App", r"C:\Program Files\Maker\Maker App\CEF\app.exe"), Some("Maker App 11.0.9"));
+        assert_eq!(found(&l2, "Maker App 12.0", r"C:\Program Files\Maker\Maker App 12\app.exe"), None);
+        assert_eq!(found(&l2, "Maker App", r"D:\Maker\Maker App\app.exe"), None);
         // Its icon says that it belongs there, wherever it is.
         assert_eq!(found(&l, "Player", r"D:\Start\player.exe"), Some("Player"));
     }
