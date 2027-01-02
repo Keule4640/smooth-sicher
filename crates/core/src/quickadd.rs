@@ -10,16 +10,16 @@ pub struct Entry {
 }
 
 const DAYS: [&[&str]; 7] = [
-    &["monday", "mon", "poniedziałek", "poniedzialek", "pon", "montag", "mo"],
-    &["tuesday", "tue", "wtorek", "wt", "dienstag", "di"],
-    &["wednesday", "wed", "środa", "środę", "sroda", "srode", "śr", "mittwoch", "mi"],
-    &["thursday", "thu", "czwartek", "czw", "donnerstag", "do"],
-    &["friday", "fri", "piątek", "piatek", "pt", "freitag", "fr"],
-    &["saturday", "sat", "sobota", "sobotę", "sobote", "sob", "samstag", "sa"],
-    &["sunday", "sun", "niedziela", "niedzielę", "niedziele", "nd", "sonntag", "so"],
+    &["monday", "mon", "poniedziałek", "poniedzialek", "pon", "montag"],
+    &["tuesday", "tue", "wtorek", "wt", "dienstag"],
+    &["wednesday", "wed", "środa", "środę", "sroda", "srode", "śr", "mittwoch"],
+    &["thursday", "thu", "czwartek", "czw", "donnerstag"],
+    &["friday", "fri", "piątek", "piatek", "pt", "freitag"],
+    &["saturday", "sat", "sobota", "sobotę", "sobote", "sob", "samstag"],
+    &["sunday", "sun", "niedziela", "niedzielę", "niedziele", "nd", "sonntag"],
 ];
 
-/// The short names of the days in German, from Monday.
+/// The short names of the days in German, from Monday. In other languages some of them are ordinary words: "do homework".
 const SHORT_DE: [&str; 7] = ["mo", "di", "mi", "do", "fr", "sa", "so"];
 
 /// `Samstag` or `24.12.`, after which an "am" before it means "on" and not the morning.
@@ -92,7 +92,7 @@ fn read(text: &str, today: Date, german: bool) -> Option<Entry> {
                 "today" | "heute" | "dzisiaj" | "dziś" | "dzis" => Some(today),
                 "tomorrow" | "morgen" | "jutro" => Some(today.add(1)),
                 "pojutrze" | "übermorgen" | "uebermorgen" => Some(today.add(2)),
-                _ => DAYS.iter().position(|n| n.contains(&low.as_str())).map(|wd| {
+                _ => DAYS.iter().zip(SHORT_DE).position(|(n, de)| n.contains(&low.as_str()) || german && low == de).map(|wd| {
                     let ahead = (wd as i64 - today.weekday() as i64).rem_euclid(7);
                     today.add(if ahead == 0 { 7 } else { ahead })
                 }),
@@ -213,5 +213,20 @@ mod tests {
         assert_eq!(p("Flight 3 am Monday"), Some(("Flight".into(), t.add(4), Some(180))));
         assert_eq!(p("Flight 12:30 am"), Some(("Flight".into(), t, Some(30))));
         assert_eq!(read("Party 12:30 am Sa", t, true).map(|e| (e.title, e.day, e.minutes)), Some(("Party".into(), t.add(2), Some(750))));
+    }
+    #[test]
+    fn short_german_days_only_in_german() {
+        let t = Date::new(2026, 12, 24); // Thursday
+        let p = |s: &str, german| read(s, t, german).map(|e| (e.title, e.day));
+        assert_eq!(p("Zadzwonić do mamy", false), Some(("Zadzwonić do mamy".into(), t)));
+        assert_eq!(p("do homework tomorrow", false), Some(("do homework".into(), t.add(1))));
+        assert_eq!(p("Zahnarzt am Mo", true), Some(("Zahnarzt".into(), t.add(4))));
+        assert_eq!(p("Essen so", true), Some(("Essen".into(), t.add(3))));
+        // Whole words and the short ones of the other languages everywhere.
+        for german in [false, true] {
+            assert_eq!(p("Zahnarzt am Montag", german), Some(("Zahnarzt".into(), t.add(4))));
+            assert_eq!(p("Dentist on Mon", german), Some(("Dentist".into(), t.add(4))));
+            assert_eq!(p("Dentysta w pt", german), Some(("Dentysta".into(), t.add(1))));
+        }
     }
 }
