@@ -12,11 +12,18 @@ impl App {
     pub(super) fn fail(&mut self, why: &'static str) {
         self.engine.stop();
         self.trouble = Some(why);
+        self.name();
         // The rest of the list is not to suffer, but it ends when nothing in it can be played.
         if self.skip.1.missed(self.queue.files.len()) {
             self.skip.0 = Some(Instant::now() + Duration::from_millis(2500));
         }
         self.restyle();
+    }
+    /// What the taskbar says.
+    pub(super) fn name(&self) {
+        unsafe {
+            let _ = SetWindowTextW(hwnd(self.win), &HSTRING::from(format!("{} – {NAME}", self.title)));
+        }
     }
     /// The colours differ between a film and everything else.
     pub(super) fn restyle(&mut self) {

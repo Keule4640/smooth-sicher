@@ -253,9 +253,7 @@ impl App {
                 self.cues = l.cues;
                 self.cover = l.cover.map(engine::bitmap);
                 self.texts = if self.kept.texts && !self.cues.is_empty() { Texts::File } else { Texts::Off };
-                unsafe {
-                    let _ = SetWindowTextW(hwnd(self.win), &HSTRING::from(format!("{} – {NAME}", self.title)));
-                }
+                self.name();
                 self.restyle();
             }
             Msg::Refused(turn) if !self.engine.current(turn) => {}
