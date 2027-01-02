@@ -292,6 +292,9 @@ fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i6
         if t > until || t >= hi || left <= 0 {
             return false;
         }
+        if !months.is_empty() && !months.contains(&(d.m as i64)) {
+            return true;
+        }
         left -= 1;
         if t >= lo {
             push(t);
@@ -525,5 +528,16 @@ mod tests {
                 assert_eq!(r.len(), 1, "{freq} {step}");
             }
         }
+    }
+    #[test]
+    fn months_limit_the_shorter_rules() {
+        let at =
+            |rule: &str, start: &str, from: Date, n| list(&format!("BEGIN:VEVENT\nDTSTART:{start}\nRRULE:{rule}\nEND:VEVENT"), from, n).into_iter().map(|e| e.1[..10].to_string()).collect::<Vec<_>>();
+        let year = |rule: &str| at(rule, "20260101T090000", Date::new(2026, 1, 1), 364);
+        assert_eq!(year("FREQ=MONTHLY;BYMONTH=1,7;BYMONTHDAY=1"), ["2026-01-01", "2026-07-01"]);
+        assert_eq!(year("FREQ=WEEKLY;BYMONTH=2;BYDAY=MO"), ["2026-02-02", "2026-02-09", "2026-02-16", "2026-02-23"]);
+        assert_eq!(year("FREQ=WEEKLY;BYMONTH=7").len(), 5);
+        assert_eq!(year("FREQ=DAILY;BYMONTH=1,2").len(), 59);
+        assert_eq!(year("FREQ=MONTHLY;BYMONTH=3,5;COUNT=2"), ["2026-03-01", "2026-05-01"], "the others do not count");
     }
 }
