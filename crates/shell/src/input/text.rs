@@ -95,6 +95,7 @@ impl App {
             Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
+            Field::Command => self.st.command_typed(),
             _ => {}
         }
     }

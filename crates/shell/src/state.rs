@@ -581,6 +581,13 @@ impl State {
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())
     }
+    /// The field for a command has another text. Once it was empty, what is written next is a new command and no
+    /// longer the one that was being changed.
+    pub fn command_typed(&mut self) {
+        if self.draft(Field::Command).trim().is_empty() {
+            self.editing = None;
+        }
+    }
     /// The best town for what is typed now.
     pub fn town(&self) -> Option<&Town> {
         self.towns.first().filter(|_| self.draft(Field::Town).trim() == self.towns_for)
@@ -812,6 +819,22 @@ mod tests {
         // Midnight, or the morning after a night asleep.
         st.now = d.add(1).at(7 * 60);
         assert_eq!((st.tidy(), left(&st).as_str()), ((true, false), "c"));
+    }
+    #[test]
+    fn a_command_written_into_an_empty_field_replaces_none() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, german: false, accent: None });
+        st.editing = Some("play".into());
+        // Another name for the same one.
+        for t in ["play=Steam", "pla=Steam", "game=Steam"] {
+            st.drafts.insert(Field::Command, TextBox::new(t));
+            st.command_typed();
+            assert_eq!(st.editing.as_deref(), Some("play"));
+        }
+        for t in ["", "w", "work=Word"] {
+            st.drafts.insert(Field::Command, TextBox::new(t));
+            st.command_typed();
+            assert_eq!(st.editing, None);
+        }
     }
     #[test]
     fn a_holiday_lasts_all_day() {
