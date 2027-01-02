@@ -2,7 +2,7 @@
 use crate::image::{self, Pixels};
 use crate::Post;
 use std::sync::mpsc::{channel, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 use windows::core::*;
 use windows::Foundation::TypedEventHandler;
@@ -56,7 +56,7 @@ impl PartialEq for Track {
 pub enum Cmd {
     /// Sessions came or went; look again.
     Sessions,
-    /// Something about the current one changed.
+    /// A player has said something new.
     Changed,
     /// Title or cover changed.
     Song,
@@ -66,7 +66,6 @@ pub enum Cmd {
     Seek(f64),
     /// Follow the next app that has something to play.
     Other,
-    Players,
     Preview(u64, Button),
 }
 
@@ -89,56 +88,123 @@ pub struct Player {
     pub can_next: bool,
 }
 
-struct Transport {
+/// What a player allows, and whether it plays.
+#[derive(Clone, Copy, Default)]
+struct Playback {
+    playing: bool,
+    toggle: bool,
+    play: bool,
+    pause: bool,
+    prev: bool,
+    next: bool,
+    seek: bool,
+}
+impl Playback {
+    fn of(s: &Session) -> Result<Self> {
+        let info = s.GetPlaybackInfo()?;
+        let c = info.Controls()?;
+        Ok(Self {
+            playing: info.PlaybackStatus()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing,
+            toggle: c.IsPlayPauseToggleEnabled()?,
+            play: c.IsPlayEnabled()?,
+            pause: c.IsPauseEnabled()?,
+            prev: c.IsPreviousEnabled()?,
+            next: c.IsNextEnabled()?,
+            seek: c.IsPlaybackPositionEnabled()?,
+        })
+    }
+}
+/// Where it is, in the units of Windows.
+#[derive(Clone, Copy, Default)]
+struct Timeline {
+    start: i64,
+    end: i64,
+    position: i64,
+    /// When that was so.
+    stamp: i64,
+}
+impl Timeline {
+    fn of(s: &Session) -> Result<Self> {
+        let t = s.GetTimelineProperties()?;
+        Ok(Self { start: t.StartTime()?.Duration, end: t.EndTime()?.Duration, position: t.Position()?.Duration, stamp: t.LastUpdatedTime()?.UniversalTime })
+    }
+}
+
+/// A player, and what it said last.
+///
+/// Windows keeps both of these for us and exchanges them on a thread of its own, without a lock: whoever asks at that moment
+/// gets one that has just been freed, and the program ends. While it tells us about a change it exchanges nothing, so that is
+/// when they are read, and everybody else looks at `said`.
+struct Live {
     key: u64,
     app: String,
     session: Session,
-    token: i64,
+    said: Arc<Mutex<(Option<Playback>, Option<Timeline>)>>,
+    playback: i64,
+    timeline: i64,
+    song: Option<i64>,
 }
-impl Transport {
-    fn new(key: u64, session: Session, tx: &Sender<Cmd>) -> Result<Self> {
+impl Live {
+    /// `song`: also say when the title changes.
+    fn new(key: u64, session: Session, song: bool, tx: &Sender<Cmd>) -> Result<Self> {
+        let said: Arc<Mutex<(Option<Playback>, Option<Timeline>)>> = Default::default();
         let app = session.SourceAppUserModelId()?.to_string();
-        let tx = tx.clone();
-        let token = session.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| {
-            let _ = tx.send(Cmd::Players);
-            Ok(())
-        }))?;
-        Ok(Self { key, app, session, token })
+        let hear = || {
+            let (to, all) = (tx.clone(), said.clone());
+            move |s: &Session| {
+                let (p, t) = (Playback::of(s).ok(), Timeline::of(s).ok());
+                let mut said = all.lock().unwrap_or_else(PoisonError::into_inner);
+                *said = (p.or(said.0), t.or(said.1));
+                let _ = to.send(Cmd::Changed);
+            }
+        };
+        let (a, b) = (hear(), hear());
+        let playback = session.PlaybackInfoChanged(&TypedEventHandler::new(move |s: Ref<Session>, _| s.ok().map(&a)))?;
+        // From here on dropping it takes back what has been asked for.
+        let mut live = Self { key, app, session, said: said.clone(), playback, timeline: 0, song: None };
+        live.timeline = live.session.TimelinePropertiesChanged(&TypedEventHandler::new(move |s: Ref<Session>, _| s.ok().map(&b)))?;
+        if song {
+            let to = tx.clone();
+            live.song = Some(live.session.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| {
+                let _ = to.send(Cmd::Song);
+                Ok(())
+            }))?);
+        }
+        // How it is now, once. Should it change meanwhile, what was said is newer.
+        let (p, t) = (Playback::of(&live.session).ok(), Timeline::of(&live.session).ok());
+        {
+            let mut said = live.said.lock().unwrap_or_else(PoisonError::into_inner);
+            said.0 = said.0.or(p);
+            said.1 = said.1.or(t);
+        }
+        Ok(live)
+    }
+    fn said(&self) -> (Option<Playback>, Option<Timeline>) {
+        *self.said.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn state(&self) -> Result<Player> {
-        let info = self.session.GetPlaybackInfo()?;
-        let c = info.Controls()?;
-        let playing = info.PlaybackStatus()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
-        Ok(Player {
-            key: self.key,
-            app: self.app.clone(),
-            playing,
-            can_play_pause: c.IsPlayPauseToggleEnabled()? || if playing { c.IsPauseEnabled()? } else { c.IsPlayEnabled()? },
-            can_prev: c.IsPreviousEnabled()?,
-            can_next: c.IsNextEnabled()?,
-        })
+    fn state(&self) -> Option<Player> {
+        let p = self.said().0?;
+        Some(Player { key: self.key, app: self.app.clone(), playing: p.playing, can_play_pause: p.toggle || if p.playing { p.pause } else { p.play }, can_prev: p.prev, can_next: p.next })
     }
 
     fn press(&self, button: Button) -> Result<()> {
         let s = &self.session;
-        let info = s.GetPlaybackInfo()?;
-        let c = info.Controls()?;
-        let playing = info.PlaybackStatus()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+        let c = self.said().0.unwrap_or_default();
         match button {
-            Button::Previous if c.IsPreviousEnabled()? => {
+            Button::Previous if c.prev => {
                 s.TrySkipPreviousAsync()?;
             }
-            Button::Next if c.IsNextEnabled()? => {
+            Button::Next if c.next => {
                 s.TrySkipNextAsync()?;
             }
-            Button::Pause if playing && c.IsPauseEnabled()? => {
+            Button::Pause if c.playing && c.pause => {
                 s.TryPauseAsync()?;
             }
-            Button::Play if !playing && c.IsPlayEnabled()? => {
+            Button::Play if !c.playing && c.play => {
                 s.TryPlayAsync()?;
             }
-            Button::Play | Button::Pause if playing == (button == Button::Pause) && c.IsPlayPauseToggleEnabled()? => {
+            Button::Play | Button::Pause if c.playing == (button == Button::Pause) && c.toggle => {
                 s.TryTogglePlayPauseAsync()?;
             }
             _ => {}
@@ -146,9 +212,13 @@ impl Transport {
         Ok(())
     }
 }
-impl Drop for Transport {
+impl Drop for Live {
     fn drop(&mut self) {
-        let _ = self.session.RemovePlaybackInfoChanged(self.token);
+        let _ = self.session.RemovePlaybackInfoChanged(self.playback);
+        let _ = self.session.RemoveTimelinePropertiesChanged(self.timeline);
+        if let Some(t) = self.song {
+            let _ = self.session.RemoveMediaPropertiesChanged(t);
+        }
     }
 }
 
@@ -167,58 +237,27 @@ fn cover(r: &IRandomAccessStreamReference) -> Option<Pixels> {
     image::decode(&b, 400).ok()
 }
 
-struct Watch {
-    session: Session,
-    tokens: [i64; 3],
-}
-impl Watch {
-    fn new(session: Session, tx: &Sender<Cmd>) -> Result<Watch> {
-        let send = |c: Cmd| {
-            let tx = tx.clone();
-            move || {
-                let _ = tx.send(c);
-                Ok(())
-            }
-        };
-        let (a, b, c) = (send(Cmd::Song), send(Cmd::Changed), send(Cmd::Changed));
-        let tokens = [
-            session.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| a()))?,
-            session.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| b()))?,
-            session.TimelinePropertiesChanged(&TypedEventHandler::new(move |_, _| c()))?,
-        ];
-        Ok(Watch { session, tokens })
-    }
-}
-impl Drop for Watch {
-    fn drop(&mut self) {
-        let _ = self.session.RemoveMediaPropertiesChanged(self.tokens[0]);
-        let _ = self.session.RemovePlaybackInfoChanged(self.tokens[1]);
-        let _ = self.session.RemoveTimelinePropertiesChanged(self.tokens[2]);
-    }
-}
-
-fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usize) -> Result<Track> {
-    let i = s.GetPlaybackInfo()?;
-    let c = i.Controls()?;
-    let t = s.GetTimelineProperties()?;
-    let playing = i.PlaybackStatus()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
-    let end = t.EndTime()?.Duration as f64 / TICKS - t.StartTime()?.Duration as f64 / TICKS;
+fn track(w: &Live, song: &(String, String, Option<Arc<Pixels>>), sources: usize) -> Option<Track> {
+    let (c, t) = w.said();
+    // Not every player says where it is.
+    let (c, t) = (c?, t.unwrap_or_default());
+    let end = t.end as f64 / TICKS - t.start as f64 / TICKS;
     // The position is as old as its timestamp says.
-    let stamp = t.LastUpdatedTime()?.UniversalTime as f64 / TICKS - 11_644_473_600.0;
+    let stamp = t.stamp as f64 / TICKS - 11_644_473_600.0;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
-    let age = if playing && stamp > 1e9 { (now - stamp).clamp(0.0, 6.0 * 3600.0) } else { 0.0 };
-    Ok(Track {
-        app: s.SourceAppUserModelId()?.to_string(),
+    let age = if c.playing && stamp > 1e9 { (now - stamp).clamp(0.0, 6.0 * 3600.0) } else { 0.0 };
+    Some(Track {
+        app: w.app.clone(),
         title: song.0.clone(),
         artist: song.1.clone(),
         cover: song.2.clone(),
-        playing,
-        position: (t.Position()?.Duration as f64 / TICKS + age).max(0.0),
+        playing: c.playing,
+        position: (t.position as f64 / TICKS + age).max(0.0),
         duration: end.max(0.0),
         at: Instant::now(),
-        can_next: c.IsNextEnabled()?,
-        can_prev: c.IsPreviousEnabled()?,
-        can_seek: c.IsPlaybackPositionEnabled()? && end > 0.0,
+        can_next: c.next,
+        can_prev: c.prev,
+        can_seek: c.seek && end > 0.0,
         sources,
     })
 }
@@ -244,24 +283,29 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             let _ = send.send(Cmd::Sessions);
             Ok(())
         }));
-        let mut watch: Option<Watch> = None;
+        let mut watch: Option<Live> = None;
         let mut picked: Option<String> = None;
         let mut song = (String::new(), String::new(), None);
         let mut last: Option<Track> = None;
         let mut cmd = Cmd::Sessions;
-        let mut transports = Vec::new();
+        let mut transports: Vec<Live> = vec![];
         let mut players = Vec::new();
         let mut sequence = 0;
-        let mut all: Vec<Session> = vec![];
         loop {
             if cmd == Cmd::Sessions {
-                all = m.GetSessions().map(|v| v.into_iter().collect()).unwrap_or_default();
-                // A stale preview click must never control a replacement session.
-                transports = all
-                    .iter()
-                    .filter_map(|s| {
-                        sequence += 1;
-                        Transport::new(sequence, s.clone(), &own).ok()
+                // Those that are still there stay as they are. A stale preview click must never control a replacement session.
+                let mut old = std::mem::take(&mut transports);
+                transports = m
+                    .GetSessions()
+                    .map(|v| v.into_iter().collect::<Vec<_>>())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|s| match old.iter().position(|o| o.session == s) {
+                        Some(n) => Some(old.swap_remove(n)),
+                        None => {
+                            sequence += 1;
+                            Live::new(sequence, s, false, &own).ok()
+                        }
                     })
                     .collect();
             }
@@ -270,24 +314,21 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     let _ = p.press(button);
                 }
             }
-            if matches!(cmd, Cmd::Sessions | Cmd::Players) {
-                let next: Vec<_> = transports.iter().filter_map(|p| p.state().ok()).collect();
-                if players != next {
-                    players = next;
-                    post_players(players.clone());
-                }
+            let next: Vec<_> = transports.iter().filter_map(Live::state).collect();
+            if players != next {
+                players = next;
+                post_players(players.clone());
             }
-            let name = |s: &Session| s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default();
-            if cmd == Cmd::Other && all.len() > 1 {
-                let names: Vec<String> = all.iter().map(name).collect();
-                let at = watch.as_ref().and_then(|w| names.iter().position(|n| *n == name(&w.session))).unwrap_or(0);
+            if cmd == Cmd::Other && transports.len() > 1 {
+                let names: Vec<String> = transports.iter().map(|t| t.app.clone()).collect();
+                let at = watch.as_ref().and_then(|w| names.iter().position(|n| *n == w.app)).unwrap_or(0);
                 picked = Some(other(&names, at));
             }
             if matches!(cmd, Cmd::Sessions | Cmd::Other) || watch.is_none() {
-                let chosen = picked.as_ref().and_then(|p| all.iter().find(|s| name(s) == *p).cloned()).or_else(|| m.GetCurrentSession().ok());
+                let chosen = picked.as_ref().and_then(|p| transports.iter().find(|t| t.app == *p).map(|t| t.session.clone())).or_else(|| m.GetCurrentSession().ok());
                 let same = matches!((&watch, &chosen), (Some(w), Some(c)) if w.session == *c);
                 if !same {
-                    watch = chosen.and_then(|c| Watch::new(c, &own).ok());
+                    watch = chosen.and_then(|c| Live::new(0, c, true, &own).ok());
                     cmd = Cmd::Song;
                 }
             }
@@ -315,7 +356,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             } else {
                 song = Default::default();
             }
-            let now = watch.as_ref().and_then(|w| read(&w.session, &song, all.len()).ok()).filter(|t| !t.title.is_empty());
+            let now = watch.as_ref().and_then(|w| track(w, &song, transports.len())).filter(|t| !t.title.is_empty());
             if now != last {
                 last = now.clone();
                 post(now);
