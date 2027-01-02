@@ -234,7 +234,9 @@ impl App {
                     self.begin();
                 }
             }
-            Msg::Library(videos, v) => {
+            // Another folder was chosen while this one was still being looked through.
+            Msg::Library(videos, folder, _) if folder != *(if videos { &self.kept.videos } else { &self.kept.music }) => {}
+            Msg::Library(videos, _, v) => {
                 *(if videos { &mut self.videos } else { &mut self.music }) = Some(v);
                 self.list_rows();
             }

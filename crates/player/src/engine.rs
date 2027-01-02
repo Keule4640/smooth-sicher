@@ -47,8 +47,8 @@ pub enum Msg {
     /// Files to play, and with which one to begin.
     Files(Vec<String>, usize),
     Add(Vec<String>),
-    /// What is in the folder for music, or for videos.
-    Library(bool, Vec<String>),
+    /// What is in the folder for music, or for videos, and which folder that is.
+    Library(bool, Option<String>, Vec<String>),
 }
 /// How other threads talk to the window.
 #[derive(Clone)]
@@ -551,7 +551,7 @@ pub fn library(link: &Link, videos: bool, folder: Option<String>) {
         let id = if videos { FOLDERID_Videos } else { FOLDERID_Music };
         let mut out = vec![];
         let mut dates = videos.then(Dates::new);
-        if let Some(p) = folder.or_else(|| unsafe { SHGetKnownFolderPath(&id, KF_FLAG_DEFAULT, None) }.ok().map(util::take)) {
+        if let Some(p) = folder.clone().or_else(|| unsafe { SHGetKnownFolderPath(&id, KF_FLAG_DEFAULT, None) }.ok().map(util::take)) {
             collect(Path::new(&p), 8, &mut out, &mut dates);
         }
         out.retain(|p| player::is_video(p) == videos);
@@ -561,7 +561,7 @@ pub fn library(link: &Link, videos: bool, folder: Option<String>) {
         } else {
             out.sort_by(|a, b| player::natural(player::stem(a), player::stem(b)));
         }
-        link.send(Msg::Library(videos, out));
+        link.send(Msg::Library(videos, folder, out));
     });
 }
 #[derive(Clone, Copy, PartialEq)]
