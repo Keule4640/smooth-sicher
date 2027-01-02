@@ -272,6 +272,8 @@ struct Source {
     marked: bool,
     lying: bool,
     fps: (u32, u32),
+    /// What Windows believes it to be.
+    said: Option<(u32, u32)>,
     /// Seconds, 0 when unknown.
     length: f64,
     video: String,
@@ -334,7 +336,13 @@ fn look(path: &str) -> Made<Source> {
     if w == 0 || h == 0 {
         (w, h) = (0, 0);
     }
-    let fps = picture.as_ref().and_then(|v| ratio(v.FrameRate())).filter(|r| (5.0..=240.0).contains(&(r.0 as f64 / r.1 as f64))).unwrap_or((30, 1));
+    let sane = |r: &(u32, u32)| (5.0..=240.0).contains(&(r.0 as f64 / r.1 as f64));
+    let said = picture.as_ref().and_then(|v| ratio(v.FrameRate())).filter(sane);
+    let told = std::fs::File::open(&path).ok().and_then(sums::matroska_rate).filter(sane);
+    if let (Some(r), Some(v)) = (told, &picture) {
+        // What is taken over takes its rate from here.
+        let _ = v.FrameRate().and_then(|f| f.SetNumerator(r.0).and_then(|_| f.SetDenominator(r.1)));
+    }
     let mut rate = picture.as_ref().and_then(|v| v.Bitrate().ok()).unwrap_or(0) as u64;
     if rate == 0 && length > 0.0 {
         let all = path.metadata().map_or(0, |m| m.len()) as f64 * 8.0 / length;
@@ -346,7 +354,8 @@ fn look(path: &str) -> Made<Source> {
         h,
         marked: held != VideoOrientation::Normal,
         lying,
-        fps,
+        fps: told.or(said).unwrap_or((30, 1)),
+        said,
         length,
         video: picture.map_or(String::new(), |v| kind(v.Subtype())),
         // When Windows says nothing at all, there is probably sound.
@@ -503,7 +512,7 @@ fn write(src: &Source, job: &Job, way: Way, cut: (Option<f64>, Option<f64>), out
 
 fn work(job: &Job, stop: &AtomicBool, tell: &dyn Fn(Progress)) -> Made<PathBuf> {
     tell(Progress::At(0.0));
-    let src = look(&job.source)?;
+    let mut src = look(&job.source)?;
     let video = job.what == What::Video;
     if video && src.w == 0 {
         return say("In dieser Datei ist kein Bild. Speichere sie als Musik.");
@@ -526,6 +535,11 @@ fn work(job: &Job, stop: &AtomicBool, tell: &dyn Fn(Progress)) -> Made<PathBuf> 
     let (starts, ends) = (from > 0.01, !open && (src.length <= 0.0 || to < src.length - 0.05));
     let mut cut = (starts.then_some(from), (!open && (starts || ends)).then_some(to));
     let trimmed = starts || ends;
+    if starts && src.video.starts_with("VP9") {
+        // With any other rate Windows makes a file whose beginning stands still, instead of saying
+        // that it cannot do it.
+        src.fps = src.said.unwrap_or(src.fps);
+    }
 
     let sound = src.audio.is_some() && !job.mute;
     let fps = src.fps.0 as f64 / src.fps.1 as f64;
