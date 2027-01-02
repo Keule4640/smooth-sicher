@@ -71,6 +71,10 @@ impl App {
             Ev::Ending => {
                 self.screen_time();
                 self.save();
+                // Kept in mind, because the session may go on after all.
+                if let Some(m) = self.mode_was {
+                    power::set_mode(m);
+                }
             }
             Ev::Call(Call::Quit) => self.quit(),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
