@@ -425,6 +425,7 @@ fn measure(s: &mut State, net: &mut Option<Net>) -> bool {
             if born(s) != was {
                 (s.pick, s.menu) = (None, None);
             }
+            s.hosts.retain(|p, _| s.procs.all.contains_key(p));
             s.gpu.share(&mut s.procs.all);
             if s.tab == Tab::Users {
                 s.people = sessions::list().into_iter().map(|p| Person { session: p.id, name: p.name, active: p.active, sum: Default::default(), pids: vec![] }).collect();
@@ -1147,5 +1148,13 @@ mod tests {
         a.spots = vec![(rect(0.0, 0.0, 99.0, 99.0), Act::Pick(Pick::Service(i)))];
         a.event(Ev::Menu(9, 9));
         assert!(a.s.pick == Some(Pick::Service(i)) && a.s.menu.is_none());
+    }
+    #[test]
+    fn names_of_services_go_with_their_process() {
+        let mut s = page(Tab::Processes);
+        // No process has an odd number.
+        s.hosts = [(std::process::id(), "a".to_string()), (7, "b".to_string())].into();
+        measure(&mut s, &mut None);
+        assert_eq!(s.hosts.into_keys().collect::<Vec<_>>(), [std::process::id()]);
     }
 }
