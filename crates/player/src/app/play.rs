@@ -140,7 +140,10 @@ impl App {
             }
             let r = p.rcNormalPosition;
             if r.right > r.left {
-                self.kept.window = Some([r.left, r.top, r.right - r.left, r.bottom - r.top]);
+                let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+                let _ = GetMonitorInfoW(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), &mut m);
+                let (screen, work) = ((m.rcMonitor.left, m.rcMonitor.top), (m.rcWork.left, m.rcWork.top));
+                self.kept.window = Some(extra::on_screen([r.left, r.top, r.right - r.left, r.bottom - r.top], screen, work));
             }
             self.save();
             self.engine.stop();
