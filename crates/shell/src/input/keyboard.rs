@@ -4,9 +4,8 @@ use super::*;
 impl App {
     // The keyboard.
 
-    pub(super) fn key_down(&mut self, k: u16) {
+    pub(super) fn key_down(&mut self, k: u16, ctrl: bool, shift: bool) {
         let k = VIRTUAL_KEY(k);
-        let (ctrl, shift) = (win::held(VK_CONTROL), win::held(VK_SHIFT));
         if self.shown.panel.is_none() && self.shown.menu.is_none() {
             return;
         }

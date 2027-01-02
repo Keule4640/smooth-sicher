@@ -78,7 +78,7 @@ impl App {
             // Letting go ourselves also reports this, perhaps after the next press.
             Ev::Lost if !win::captured() => self.let_go(),
             Ev::Wheel(h, d, x, y) => self.wheel(h, d, x, y),
-            Ev::Key(k) => self.key_down(k),
+            Ev::Key(k, ctrl, shift) => self.key_down(k, ctrl, shift),
             Ev::Char(c) => self.typed(c),
             _ => {}
         }
