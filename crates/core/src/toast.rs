@@ -52,7 +52,7 @@ pub fn face(xml: &str) -> Option<Face> {
     let mut rest = xml;
     while let Some(i) = rest.find("<image") {
         rest = &rest[i + 6..];
-        let tag = &rest[..rest.find('>')?];
+        let tag = &rest[..end_of_tag(rest)?];
         if attr(tag, "placement").is_some_and(|p| p.eq_ignore_ascii_case("appLogoOverride")) {
             let path = file(&attr(tag, "src")?)?;
             return Some(Face { path, round: attr(tag, "hint-crop").is_some_and(|c| c.eq_ignore_ascii_case("circle")) });
@@ -213,5 +213,9 @@ mod tests {
         ] {
             assert_eq!(face(x), None, "{x}");
         }
+    }
+    #[test]
+    fn a_picture_may_be_described_with_any_sign() {
+        assert_eq!(face(r#"<image alt="a>b" placement="appLogoOverride" src="C:\a.png"/>"#), Some(Face { path: r"C:\a.png".into(), round: false }));
     }
 }
