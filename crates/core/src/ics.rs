@@ -181,7 +181,7 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
     let mut nested = 0;
     for (name, params, val) in unfolded.lines().filter_map(property) {
         match (name.as_str(), val) {
-            ("BEGIN", "VEVENT") => cur = Some(Raw::default()),
+            ("BEGIN", "VEVENT") => (cur, nested) = (Some(Raw::default()), 0),
             ("END", "VEVENT") => raws.extend(cur.take()),
             ("BEGIN", _) if cur.is_some() => nested += 1,
             ("END", _) if cur.is_some() => nested -= 1,
@@ -491,5 +491,10 @@ mod tests {
         assert_eq!(days(";WKST=MO"), ["1997-08-05", "1997-08-10", "1997-08-19", "1997-08-24"]);
         assert_eq!(days(";WKST=SU"), ["1997-08-05", "1997-08-17", "1997-08-19", "1997-08-31"]);
         assert_eq!((days(""), days(";WKST=X")), (days(";WKST=MO"), days(";WKST=MO")));
+    }
+    #[test]
+    fn a_part_that_never_ends_costs_one_event() {
+        let r = list("BEGIN:VEVENT\nSUMMARY:one\nDTSTART:20261224T090000\nBEGIN:VALARM\nEND:VEVENT\nBEGIN:VEVENT\nSUMMARY:two\nDTSTART:20261224T100000\nEND:VEVENT", Date::new(2026, 12, 24), 1);
+        assert_eq!(r.iter().map(|e| e.0.as_str()).collect::<Vec<_>>(), ["one", "two"]);
     }
 }
