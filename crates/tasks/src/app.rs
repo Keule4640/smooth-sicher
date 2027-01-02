@@ -657,7 +657,7 @@ impl App {
                 if let Some(p) = row {
                     self.s.pick = Some(p);
                     let entries = self.s.entries();
-                    if !entries.is_empty() && !self.s.busy {
+                    if !entries.is_empty() && !(self.s.busy && matches!(p, Pick::Service(_))) {
                         self.s.menu = Some(Menu { at: (fx, fy), now: None, entries });
                     }
                 }
@@ -1133,5 +1133,19 @@ mod tests {
         assert_eq!([to(Some(2), -9), to(Some(1), 2), to(Some(2), 1), to(Some(4), -1)], [Some(1), Some(4), Some(4), Some(2)]);
         assert_eq!([to(None, 1), to(None, -1), to(Some(1), -1), to(Some(4), 1)], [Some(1), Some(4), Some(1), Some(4)]);
         assert_eq!([target(&[], None, 1), target(&rows[..1], None, -1)], [None, None]);
+    }
+    #[test]
+    fn a_service_on_its_way_blocks_only_menus_of_services() {
+        let Some(mut a) = app(Tab::Details) else { return };
+        a.s.busy = true;
+        let p = a.s.pick_of(a.s.rows[1]).unwrap();
+        a.spots = vec![(rect(0.0, 0.0, 99.0, 99.0), Act::Pick(p))];
+        a.event(Ev::Menu(9, 9));
+        assert!(a.s.pick == Some(p) && a.s.menu.is_some());
+        a.s.services = services::list();
+        let i = a.s.services.iter().position(|x| x.state == services::State::Stopped).unwrap();
+        a.spots = vec![(rect(0.0, 0.0, 99.0, 99.0), Act::Pick(Pick::Service(i)))];
+        a.event(Ev::Menu(9, 9));
+        assert!(a.s.pick == Some(Pick::Service(i)) && a.s.menu.is_none());
     }
 }
