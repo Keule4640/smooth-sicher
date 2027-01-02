@@ -101,6 +101,10 @@ impl Entries {
             if file.is_empty() {
                 return s;
             }
+            // It says where it is, and this is somewhere else: another version, or only the same name.
+            if !k.place.is_empty() && !k.vague && !inside(&file, &k.place) && k.icon != file {
+                return 0;
+            }
             if k.icon == file {
                 s += 500;
             }
@@ -195,6 +199,18 @@ mod tests {
         assert_eq!(found(&l, "Twin B", r"D:\Twins\b.exe"), Some("Twin B"));
         // A part of a name is not the name, and a longer folder is another one.
         assert_eq!(found(&l, "Edit", r"D:\Stuff\Editor2\e.exe"), None);
+    }
+    #[test]
+    fn the_same_name_somewhere_else_is_another_program() {
+        let l = [
+            e("Blender 4.2", r"C:\Program Files\Blender 4.2", "", r#""C:\Program Files\Blender 4.2\un.exe""#),
+            e("Player", r"C:\Program Files\One\Player", r"D:\Start\player.exe", r#""C:\Program Files\One\Player\un.exe""#),
+        ];
+        // A second version that was only unpacked.
+        assert_eq!(found(&l, "Blender 4.3", r"D:\Portable\Blender 4.3\blender.exe"), None);
+        assert_eq!(found(&l, "Blender 4.2", r"C:\Program Files\Blender 4.2\blender.exe"), Some("Blender 4.2"));
+        // Its icon says that it belongs there, wherever it is.
+        assert_eq!(found(&l, "Player", r"D:\Start\player.exe"), Some("Player"));
     }
     #[test]
     fn a_web_app_is_not_its_browser() {

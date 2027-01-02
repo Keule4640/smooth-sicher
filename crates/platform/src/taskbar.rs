@@ -131,7 +131,10 @@ pub fn cover() {
 pub fn cover_again() {
     cover();
     ask(|| {
-        if !RETURNED.load(SeqCst) && hidden() {
+        if RETURNED.load(SeqCst) {
+            // It was to come back while Explorer was away.
+            restore();
+        } else if hidden() {
             set_state(ABS_AUTOHIDE);
             cover();
         }
@@ -147,12 +150,13 @@ pub fn give_back(time: Duration) {
 /// Put everything back. Safe to call at any time, from any process, but it waits for Explorer.
 pub fn restore() {
     let Ok(t) = std::fs::read_to_string(note()) else { return };
+    // Also when there is none right now: the next one must not be hidden.
+    RETURNED.store(true, SeqCst);
     let bars = explorer_bars();
     if bars.is_empty() {
         // Explorer is not running; it will start with a visible taskbar and the note stays for later.
         return;
     }
-    RETURNED.store(true, SeqCst);
     let show = || {
         for h in &bars {
             unsafe {

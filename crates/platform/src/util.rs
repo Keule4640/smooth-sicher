@@ -19,6 +19,16 @@ pub fn hwnd(h: isize) -> HWND {
 pub fn id(h: HWND) -> isize {
     h.0 as isize
 }
+/// A program that runs cannot be deleted, but it can be moved to where Windows clears up. Not to another drive, though,
+/// and the folder for temporary files may be on one. Then it goes to the usual one, beside the programs.
+pub fn move_away(file: &std::path::Path, name: &str) -> std::io::Result<()> {
+    let usual = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("Temp");
+    move_to_one(file, name, [std::env::temp_dir(), usual])
+}
+fn move_to_one(file: &std::path::Path, name: &str, folders: [PathBuf; 2]) -> std::io::Result<()> {
+    let [first, second] = folders.map(|f| f.join(name));
+    std::fs::rename(file, first).or_else(|_| std::fs::rename(file, second))
+}
 /// Text of a fixed-size, zero-terminated buffer.
 pub fn text(buf: &[u16]) -> String {
     String::from_utf16_lossy(&buf[..buf.iter().position(|c| *c == 0).unwrap_or(buf.len())])
@@ -438,6 +448,16 @@ pub fn harden() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn what_cannot_go_to_the_first_folder_goes_to_the_second() {
+        let dir = std::env::temp_dir().join(format!("smooth-away-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.exe");
+        std::fs::write(&file, "it").unwrap();
+        move_to_one(&file, "b.exe", [dir.join("not there"), dir.clone()]).unwrap();
+        assert!(!file.exists() && dir.join("b.exe").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn the_registry_tells_when_something_changes() {
         let path = format!(r"Software\SmoothTest-{}", std::process::id());

@@ -14,7 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const REMOVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\SmoothTaskManager";
 pub const EXE: &str = "smooth-tasks.exe";
 /// Between the name of a file that had to make way and a number.
-const OLD: &str = ".old-";
+pub const OLD: &str = ".old-";
 
 fn wrong(m: impl std::fmt::Display) -> Error {
     Error::new(E_FAIL, m.to_string())
@@ -165,7 +165,7 @@ pub fn remove(ask: bool) -> Result<()> {
     clean();
     if is_there() && std::fs::remove_file(target()).is_err() {
         // A running program cannot be deleted, but it can be moved to where Windows clears up.
-        std::fs::rename(target(), std::env::temp_dir().join(format!("smooth-tasks-removed-{}.exe", std::process::id()))).map_err(wrong)?;
+        util::move_away(&target(), &format!("smooth-tasks-removed-{}.exe", std::process::id())).map_err(wrong)?;
     }
     util::reg_delete_tree(USER, REMOVE);
     let _ = std::fs::remove_file(shortcut());
