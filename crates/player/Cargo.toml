@@ -24,7 +24,7 @@ smooth-platform.workspace = true
 serde.workspace = true
 windows-numerics.workspace = true
 windows-core.workspace = true
-windows = { workspace = true, features = ["Graphics_Imaging", "Media_Core", "Media_Editing", "Media_Effects", "Media_MediaProperties", "Media_Playback", "Media_Transcoding", "Storage_Streams"] }
+windows = { workspace = true, features = ["Graphics_Imaging", "Media_Core", "Media_Editing", "Media_Effects", "Media_MediaProperties", "Media_Playback", "Media_Transcoding", "Storage_Streams", "Win32_Media_MediaFoundation"] }
 
 [build-dependencies]
 winresource = "0.1"

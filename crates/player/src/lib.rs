@@ -6,6 +6,7 @@ mod engine;
 pub mod install;
 mod klang;
 mod peek;
+mod recode;
 
 use windows::Win32::UI::HiDpi::*;
 
