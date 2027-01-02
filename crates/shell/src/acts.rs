@@ -666,6 +666,8 @@ impl App {
                     self.timer(s, false);
                 }
             }
+            // Nothing typed yet: go on asking.
+            Field::WifiPassword if self.st.draft(f).is_empty() => {}
             Field::WifiPassword => {
                 if let Some(ssid) = self.st.wifi_ask.take() {
                     let _ = self.to.net.send(net::Cmd::Connect(ssid, Some(self.st.draft(f).to_string())));

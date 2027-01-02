@@ -59,6 +59,10 @@ pub fn old() -> bool {
     let (Ok(me), Ok(copy)) = (std::env::current_exe(), exe()) else { return false };
     me.as_os_str().eq_ignore_ascii_case(&copy) && differs(&install::target(), &me)
 }
+/// The same, seen from Smooth. Copies up to 0.10.1 do not know that they are old and cannot say so themselves.
+pub fn copy_is_old() -> bool {
+    is() && exe().is_ok_and(|copy| differs(&install::target(), &copy))
+}
 /// Both are there and not the same. Mostly their lengths tell already.
 fn differs(a: &Path, b: &Path) -> bool {
     let len = |p: &Path| p.metadata().ok().filter(|m| m.is_file()).map(|m| m.len());
@@ -106,6 +110,8 @@ pub fn set(on: bool) -> Result<()> {
         let _ = unsafe { MoveFileExW(&HSTRING::from(gone.as_os_str()), None, MOVEFILE_DELAY_UNTIL_REBOOT) };
     }
     if let Some(d) = exe.parent() {
+        // Copies that had to make way earlier. The folder goes only when it is empty.
+        install::sweep(d);
         let _ = std::fs::remove_dir(d);
     }
     Ok(())

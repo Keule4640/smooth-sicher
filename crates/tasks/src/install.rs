@@ -42,7 +42,11 @@ pub fn installed() -> bool {
 }
 /// Removes what had to make way, unless it still runs.
 pub fn clean() {
-    for f in std::fs::read_dir(target_dir()).into_iter().flatten().flatten() {
+    sweep(&target_dir());
+}
+/// The same in any folder. Nothing but these files is touched.
+pub fn sweep(dir: &Path) {
+    for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         if f.file_name().to_str().is_some_and(|n| n.starts_with(EXE) && n[EXE.len()..].starts_with(OLD)) {
             let _ = std::fs::remove_file(f.path());
         }
@@ -178,5 +182,42 @@ pub fn remove(ask: bool) -> Result<()> {
 pub fn failed(e: &Error) {
     unsafe {
         MessageBoxW(None, &HSTRING::from(e.message()), w!("Smooth Task Manager"), MB_OK | MB_ICONERROR);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn names(dir: &Path) -> Vec<String> {
+        let mut v: Vec<_> = std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+        v.sort();
+        v
+    }
+    /// One that runs makes way, is removed later, and nobody else's files go with it.
+    #[test]
+    fn only_what_had_to_make_way_is_removed() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("smooth-tasks-sweep-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (from, to) = (dir.join("from"), dir.join(EXE));
+        std::fs::write(&from, "new").unwrap();
+        std::fs::write(&to, "old").unwrap();
+        let others = ["notes.txt", "smooth-tasks.exe.bak", "smooth-tasks.old-1", "x-smooth-tasks.exe.old-1"];
+        for f in others {
+            std::fs::write(dir.join(f), "mine").unwrap();
+        }
+        // 1 and 4: others may read and rename it, but not write to it. That is how a program that runs behaves.
+        let held = std::fs::OpenOptions::new().read(true).share_mode(1 | 4).open(&to).unwrap();
+        replace(&from, &to).unwrap();
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "new");
+        drop(held);
+        std::fs::write(dir.join("smooth-tasks.exe.old-123-0"), "old").unwrap();
+        sweep(&dir);
+        let mut left: Vec<String> = others.iter().map(|s| s.to_string()).chain(["from".into(), EXE.into()]).collect();
+        left.sort();
+        assert_eq!(names(&dir), left);
+        // Where there is nothing, nothing happens.
+        sweep(&dir.join("nowhere"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

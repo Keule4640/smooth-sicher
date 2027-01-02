@@ -154,8 +154,9 @@ impl Machine {
                         (self.win, self.used, self.kept) = (true, false, false);
                     }
                 } else {
-                    self.win = false;
-                    if !self.used && (on.win || self.kept) {
+                    // Pressed where we could not see it, Win+E in a window of an administrator for example: not for us.
+                    let ours = std::mem::take(&mut self.win);
+                    if ours && !self.used && (on.win || self.kept) {
                         out.mask = true;
                         if !self.kept {
                             out.key = Some(Key::Win);
@@ -199,12 +200,12 @@ impl Machine {
             }
         }
         if v == VK_TAB && self.alt && !self.win && on.alt_tab {
-            self.alt_kept = true;
-            return Verdict { swallow: true, mask: false, key: down.then_some(Key::Switch(self.shift)) };
+            let mask = !std::mem::replace(&mut self.alt_kept, true);
+            return Verdict { swallow: true, mask, key: down.then_some(Key::Switch(self.shift)) };
         }
         if on.switching && self.alt {
-            self.alt_kept = true;
-            return Verdict { swallow: true, mask: false, key: down.then_some(Key::SwitchKey(vk)) };
+            let mask = !std::mem::replace(&mut self.alt_kept, true);
+            return Verdict { swallow: true, mask, key: down.then_some(Key::SwitchKey(vk)) };
         }
         if self.win {
             if !self.alt && !self.down[VK_LCONTROL.0 as usize] && !self.down[VK_RCONTROL.0 as usize] {
@@ -219,8 +220,10 @@ impl Machine {
                     _ => None,
                 };
                 if let Some(k) = k {
-                    self.kept = true;
-                    return Verdict { swallow: true, mask: false, key: (down && !was).then_some(k) };
+                    // Masked at once: the window this brings up may be one of an administrator, and there nobody tells us when
+                    // Win is let go. Alt+Tab is no different.
+                    let mask = !std::mem::replace(&mut self.kept, true);
+                    return Verdict { swallow: true, mask, key: (down && !was).then_some(k) };
                 }
             }
             if down {
@@ -384,7 +387,7 @@ mod tests {
     #[test]
     fn numbered_apps() {
         let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (0x33, true), (0x33, true), (0x33, false), (LWIN, false)]);
-        assert_eq!(v[1], Verdict { swallow: true, mask: false, key: Some(Key::App(2, false)) });
+        assert_eq!(v[1], Verdict { swallow: true, mask: true, key: Some(Key::App(2, false)) }, "Win may be let go where we cannot see it");
         assert_eq!(v[2], Verdict { swallow: true, ..Default::default() }, "holding the key does not repeat");
         assert_eq!(v[4], Verdict { swallow: false, mask: true, key: None }, "start must not open afterwards");
     }
@@ -395,7 +398,7 @@ mod tests {
         // With and without the Windows key itself; neither opens the Start menu of Windows afterwards.
         for on in [ALL, On { win: false, ..ALL }] {
             let v = run(&mut Machine::default(), &on, &press);
-            assert_eq!(v[1], Verdict { swallow: true, mask: false, key: Some(Key::Clips) });
+            assert_eq!(v[1], Verdict { swallow: true, mask: true, key: Some(Key::Clips) });
             assert_eq!((v[2].key, v[2].swallow, v[3].swallow), (None, true, true));
             assert_eq!(v[4], Verdict { swallow: false, mask: true, key: None });
         }
@@ -411,7 +414,7 @@ mod tests {
     fn alt_tab() {
         let mut m = Machine::default();
         let v = run(&mut m, &ALL, &[(ALT, true), (TAB, true)]);
-        assert_eq!(v[1].key, Some(Key::Switch(false)));
+        assert_eq!(v[1], Verdict { swallow: true, mask: true, key: Some(Key::Switch(false)) }, "Return may lead to a window where Alt is let go unseen");
         let on = On { switching: true, ..ALL };
         let v = run(&mut m, &on, &[(TAB, false), (0x31, true), (ALT, false)]);
         assert_eq!(v[1], Verdict { swallow: true, mask: false, key: Some(Key::SwitchKey(0x31)) });
@@ -489,8 +492,20 @@ mod tests {
         let mut m = Machine::default();
         run(&mut m, &ALL, &[(LWIN, true), (0x33, true)]);
         heard(&mut m, &[], (LWIN, true));
-        assert_eq!(heard(&mut m, &[LWIN], (0x33, true)), Verdict { swallow: true, mask: false, key: Some(Key::App(2, false)) });
+        assert_eq!(heard(&mut m, &[LWIN], (0x33, true)), Verdict { swallow: true, mask: true, key: Some(Key::App(2, false)) });
         assert!(heard(&mut m, &[LWIN], (0x33, false)).swallow);
+    }
+    #[test]
+    fn a_windows_key_pressed_elsewhere_opens_nothing() {
+        // Win+E in a window of an administrator: the new window is an ordinary one, and there only the release is seen.
+        let mut m = Machine::default();
+        assert_eq!(heard(&mut m, &[LWIN], (LWIN, false)), Verdict::default());
+        // With both of them down it opens once, and is not closed again by the second.
+        let v = run(&mut m, &ALL, &[(LWIN, true), (VK_RWIN.0, true), (LWIN, false), (VK_RWIN.0, false)]);
+        assert_eq!(v.iter().filter(|v| v.key == Some(Key::Win)).count(), 1);
+        // And pressed here it works as ever.
+        heard(&mut m, &[], (LWIN, true));
+        assert_eq!(heard(&mut m, &[LWIN], (LWIN, false)).key, Some(Key::Win));
     }
     #[test]
     fn no_key_stays_down_after_a_window_of_an_administrator() {
@@ -519,7 +534,8 @@ mod tests {
             heard(&mut m, &[LWIN], (0x33, true));
             heard(&mut m, &[LWIN], (second, true));
             assert!(m.win && m.down[0x33]);
-            assert_eq!(heard(&mut m, &[LWIN], (0x33, true)), Verdict { swallow: true, ..Default::default() }, "no second window");
+            let v = heard(&mut m, &[LWIN], (0x33, true));
+            assert!(v.swallow && v.key.is_none(), "no second window");
         }
         // W was down before and Windows knows it, so its release goes there too. 3 was kept, and so is its release.
         let mut m = Machine::default();

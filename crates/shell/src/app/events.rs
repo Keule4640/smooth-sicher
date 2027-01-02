@@ -1,6 +1,16 @@
 //! What the system and the other threads say.
 use super::*;
 
+/// Which window counts as the one in use: of a dialog the main window it belongs to. Some programs have a hidden main window,
+/// and then it is the one that can be seen.
+fn in_use(front: isize, main: isize, listed: impl Fn(isize) -> bool) -> isize {
+    if !listed(main) && listed(front) {
+        front
+    } else {
+        main
+    }
+}
+
 impl App {
     // What the system says.
 
@@ -174,7 +184,8 @@ impl App {
     }
     /// Another window came to the front.
     pub(super) fn activated(&mut self) {
-        let h = wins::root_owner(wins::foreground());
+        let front = wins::foreground();
+        let h = in_use(front, wins::root_owner(front), |h| self.st.owner.contains_key(&h));
         if self.screens.iter().any(|s| s.input == h) || h == 0 {
             return;
         }
@@ -444,5 +455,19 @@ impl App {
             Msg::Behind(what, why) => self.say(what, &why),
             Msg::Picked(p) => self.picked(p),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::in_use;
+    #[test]
+    fn a_dialog_counts_as_its_main_window() {
+        let listed = |h| h == 1 || h == 2;
+        assert_eq!(in_use(1, 1, listed), 1);
+        assert_eq!(in_use(2, 1, listed), 1, "a dialog with an entry of its own");
+        assert_eq!(in_use(5, 1, listed), 1, "one without");
+        assert_eq!(in_use(2, 7, listed), 2, "the main window is hidden");
+        assert_eq!(in_use(8, 8, listed), 8, "the desktop");
     }
 }

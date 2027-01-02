@@ -137,6 +137,14 @@ impl App {
     }
     pub fn start_over(&mut self) {
         self.forget_password();
+        if self.panel() == Some(&What::Switcher) {
+            // Or Alt would lead to a window chosen from a list that nobody sees any more.
+            keys::SWITCHING.store(false, Relaxed);
+            self.end_switch();
+        }
+        if self.shown.panel.is_some() {
+            let _ = self.to.audio.send(audio::Cmd::Watch(false));
+        }
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
         self.grab = crate::input::Grab::None;
         self.soft = false;
@@ -326,6 +334,8 @@ impl App {
             if gone {
                 self.close(false);
                 keys::stop();
+                // Nobody will say any more that Alt was let go, and the next Alt+Tab would go on with this list.
+                self.end_switch();
             } else {
                 self.take_over();
             }

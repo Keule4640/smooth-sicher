@@ -162,6 +162,15 @@ fn pause(watch: bool, lost: u32) -> Option<Duration> {
     }
 }
 
+/// What a step of `n` hundredths to the volume `x` does to the mute switch. Louder means somebody wants to hear something.
+/// Quieter must not turn on what was muted.
+fn mutes(n: i32, x: f32) -> Option<bool> {
+    match x <= 0.001 {
+        true => Some(true),
+        false => (n > 0).then_some(false),
+    }
+}
+
 /// Runs until the sender is dropped.
 pub fn start(post: Post<Sound>) -> Sender<Cmd> {
     let (tx, rx) = channel();
@@ -217,7 +226,9 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                         let now = v.GetMasterVolumeLevelScalar().unwrap_or(0.0);
                         let x = ((now * 100.0).round() + *n as f32) / 100.0;
                         let _ = v.SetMasterVolumeLevelScalar(x.clamp(0.0, 1.0), std::ptr::null());
-                        let _ = v.SetMute(x <= 0.001, std::ptr::null());
+                        if let Some(mute) = mutes(*n, x) {
+                            let _ = v.SetMute(mute, std::ptr::null());
+                        }
                     }
                     Cmd::ToggleMute => {
                         let m = v.GetMute().is_ok_and(|m| m.as_bool());
@@ -509,6 +520,11 @@ mod tests {
         assert_eq!(pause(false, u32::MAX), None);
         // While somebody looks at the list it is kept fresh as ever.
         assert!([0, 1, 21].iter().all(|lost| pause(true, *lost) == Some(Duration::from_millis(900))));
+    }
+    #[test]
+    fn quieter_does_not_turn_the_sound_on() {
+        assert_eq!([mutes(-2, 0.4), mutes(2, 0.4)], [None, Some(false)]);
+        assert_eq!([mutes(-2, -0.02), mutes(-2, 0.0)], [Some(true); 2], "nothing left to hear");
     }
     #[test]
     fn a_tone_lights_up_its_band() {
