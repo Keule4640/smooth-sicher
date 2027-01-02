@@ -1,19 +1,38 @@
-### Besser
-
-- Füllt ein Video oder ein nicht erkanntes Spiel den ganzen Bildschirm, hält Smooth nicht mehr alle paar Sekunden kurz an, um die Spieleliste von
-  Windows zu lesen. Gelesen wird sie nur noch, wenn sich etwas geändert hat.
-- Smooth fragt nicht mehr ständig nach, ob das Mikrofon stumm ist. Windows sagt jetzt Bescheid.
-- An vielen Stellen, an denen unerwartete Daten von Windows Smooth hätten beenden können, läuft es nun weiter.
-- Scheitert ein Update, bleibt immer ein Programm übrig, das startet.
+Eine große Runde Fehlersuche: über hundert Korrekturen an Smooth, Smooth Player und Smooth Task Manager.
 
 ### Neu
 
-Wenn etwas nicht klappt, sagt Smooth es dir jetzt:
+- Eigene Termine werden jetzt auch in der Pille angekündigt.
+- Smooth verbindet sich mit WLAN, das nur WPA3 annimmt. WLAN-Passwörter lassen sich aus einem Passwort-Manager einfügen.
+- Smooth sagt Bescheid, wenn Strg+Umschalt+Esc noch eine veraltete Kopie des Task-Managers öffnet, und wie du sie erneuerst.
 
-- wenn ein kopiertes Bild nicht gespeichert werden kann,
-- wenn Smooth Player oder der Task-Manager nicht aktualisiert werden konnten,
-- wenn die Windows-Taskleiste nicht abgesichert ist und nach einem Absturz versteckt bleiben könnte,
-- wenn Smooth Player Verlauf und Einstellungen nicht speichern kann,
-- wenn beim Entfernen von Smooth Einstellungen liegen geblieben sind.
+### Smooth
 
-<!-- signature: 133a7649c2846d5acf22a091a90d3ea5e3abb753c852f7abdf328ab396dffa7f9f7bab9498b3aed18a810d034d956281858d4854484a155507d2b2519bf82b00 -->
+- Ein Absturz ist behoben, der beim Abspielen von Musik oder Videos auftreten konnte.
+- Alt+Tab führt zuverlässig zum zuletzt benutzten Fenster, auch wenn ein anderes Fenster immer im Vordergrund liegt, vom Desktop aus und bei zweimal
+  kurz hintereinander.
+- Nach einem Fenster mit Administratorrechten bleibt keine Taste mehr hängen, und die Windows-Taste öffnet das Startmenü nicht mehr ungefragt.
+- Menüs auf einem zweiten Bildschirm gehen nicht gleich wieder zu. Danach kannst du sofort weitertippen.
+- Leiser stellen schaltet einen stummen PC nicht mehr laut. Lautstärke und Musik-Animation laufen nach einem Wechsel des Ausgabegeräts weiter.
+- „heute“, „so“ und „12:30 am Samstag“ werden in der Schnelleingabe richtig verstanden.
+- Viele Kalender werden genauer gelesen: Wiederholungen, Umlaute und sehr große Dateien.
+- Erledigte Aufgaben verschwinden am nächsten Tag auch ohne Neustart.
+- Eine beschädigte Sicherung setzt nicht mehr alle Einstellungen zurück.
+- Auf kleinen Bildschirmen bleibt alles lesbar, und abgeschnittene Texte auf Deutsch, Englisch und Polnisch sind behoben.
+- Die Windows-Taskleiste kommt auch zurück, wenn der Explorer gerade nicht läuft. Entfernen räumt sauberer auf.
+
+### Smooth Player
+
+- Hochkantvideos vom Handy werden richtig herum gespeichert, und Videos aus MKV behalten ihre Bilder pro Sekunde.
+- Bei VP9- und AV1-Videos lässt sich jetzt auch der Anfang wegschneiden. Bei VP9 mit 10 Bit (HDR) geht das noch nicht, dann sagt der Player es.
+- Filme direkt auf einem USB-Stick stehen nicht mehr doppelt in der Liste und finden ihre Untertitel.
+- „Zuletzt gespielt“ vergisst nichts mehr, nur weil ein Laufwerk fehlt.
+- Kaputte Untertitel halten den Film nicht mehr auf, und Abbrechen beim Speichern geht viel schneller.
+
+### Smooth Task Manager
+
+- Beendet wird nur noch, was du auch in der Liste siehst. Eine Auswahl springt nicht mehr auf einen anderen Prozess.
+- Der Explorer lässt sich wieder starten, wenn er beendet wurde.
+- Der gewählte Graph bleibt bei seinem Gerät, und der Anteil der Grafikkarte stimmt auch nach einem Seitenwechsel.
+
+<!-- signature: a6655af9d53abaa956e637d101efd6a94e4943eb08869187be9c9b9a0be599ebd073c5b6df7e7760303a0fb2d8120652515361964a556483c4e5bcc604db5704 -->
