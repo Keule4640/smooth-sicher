@@ -53,6 +53,18 @@ pub fn refresh() {
         let _ = exe().and_then(|e| copy(&e));
     }
 }
+/// Is this the copy, and the installed task manager another one by now? Only that one renews the copy, when it starts as
+/// administrator: anybody can change it, so the copy must not start it by itself. Takes a moment.
+pub fn old() -> bool {
+    let (Ok(me), Ok(copy)) = (std::env::current_exe(), exe()) else { return false };
+    me.as_os_str().eq_ignore_ascii_case(&copy) && differs(&install::target(), &me)
+}
+/// Both are there and not the same. Mostly their lengths tell already.
+fn differs(a: &Path, b: &Path) -> bool {
+    let len = |p: &Path| p.metadata().ok().filter(|m| m.is_file()).map(|m| m.len());
+    let (Some(x), Some(y)) = (len(a), len(b)) else { return false };
+    x != y || !same(a, b)
+}
 /// The same as `set`, asked for by Smooth: the installed task manager does it. False when the user said no to Windows.
 pub fn ask(on: bool) -> Result<bool> {
     match admin::run_by(&install::target(), if on { ON } else { OFF }) {
@@ -102,6 +114,23 @@ pub fn set(on: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_copy_gets_old() {
+        let dir = std::env::temp_dir().join(format!("smooth-tasks-old-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("a"), dir.join("b"));
+        std::fs::write(&a, "one").unwrap();
+        // Nothing is newer where nothing is installed any more.
+        assert!(!differs(&b, &a) && !differs(&dir, &a));
+        let with = |t: &str| {
+            std::fs::write(&b, t).unwrap();
+            differs(&b, &a)
+        };
+        assert_eq!([with("one"), with("two"), with("three")], [false, true, true]);
+        std::fs::remove_dir_all(dir).unwrap();
+        // This is not the copy.
+        assert!(!old());
+    }
     #[test]
     fn smooth_lets_the_task_manager_do_it() {
         let there = PathBuf::from(r"C:\Programs\Smooth Task Manager\smooth-tasks.exe");

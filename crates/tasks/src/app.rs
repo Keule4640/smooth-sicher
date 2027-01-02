@@ -9,7 +9,7 @@ use crate::procs::{self, Procs};
 use crate::programs::{Found, Programs};
 use crate::services::{self, Do};
 use crate::view::{self, Act, Menu, Pick, Row, Spot, State, Tab, ROW, TABS, TOP};
-use crate::{admin, launch, sessions, startup, NAME};
+use crate::{admin, instead, launch, sessions, startup, NAME};
 use smooth_compose::{Backdrop, Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::{rgb, Palette};
 use smooth_core::config::{Config, Theme};
@@ -51,6 +51,8 @@ pub enum Msg {
     Past(std::result::Result<Vec<Past>, String>),
     /// A service is no longer on its way, and what there is to say about that.
     Service(Option<String>),
+    /// This is an old copy, and a newer one is installed.
+    Old,
 }
 /// How other threads reach the window.
 #[derive(Clone)]
@@ -252,7 +254,7 @@ pub fn render(page: &str, file: &str) -> Result<()> {
     let (tab, graph) = match page {
         "startup" => (Tab::Startup, 0),
         "services" => (Tab::Services, 0),
-        "processes" | "menu" | "priority" | "start" => (Tab::Processes, 0),
+        "processes" | "menu" | "priority" | "start" | "old" => (Tab::Processes, 0),
         "history" => (Tab::Past, 0),
         "users" => (Tab::Users, 0),
         "details" => (Tab::Details, 0),
@@ -281,7 +283,7 @@ pub fn render(page: &str, file: &str) -> Result<()> {
             match m {
                 Msg::Programs(p) => s.programs.found(p),
                 Msg::Past(p) => told(&mut s, p),
-                Msg::Service(_) => {}
+                Msg::Service(_) | Msg::Old => {}
             }
         }
         if s.tab == Tab::Past && matches!(s.story, Story::Unasked | Story::Failed(_)) {
@@ -292,6 +294,7 @@ pub fn render(page: &str, file: &str) -> Result<()> {
     if s.tab == Tab::Users {
         s.unfolded.extend(s.people.iter().map(|p| State::fold_of(p.session)));
     }
+    s.old = page == "old";
     if page == "start" {
         s.start = Some(Start { text: "notepad".into(), admin: true });
     }
@@ -337,6 +340,7 @@ fn state(link: Link, scale: f32, pal: Palette) -> State {
     }
     State {
         admin,
+        old: false,
         tab: Tab::Processes,
         programs: Programs::new(link.clone(), (ICON * scale).ceil() as i32),
         procs: Procs::new(admin),
@@ -558,6 +562,12 @@ impl App {
             let mut a = App { win: id(win), _target: target, base, page, gfx, scale, link, rx, s, net: None, spots: vec![], dirty: true, awake: false, wheel: 0.0 };
             a.restyle();
             open(&mut a.s);
+            let link = a.link.clone();
+            util::thread("old", move || {
+                if instead::old() {
+                    link.send(Msg::Old);
+                }
+            });
             a.resize();
             Ok(a)
         }
@@ -740,6 +750,7 @@ impl App {
                             told(&mut self.s, p);
                             self.s.arrange();
                         }
+                        Msg::Old => self.s.old = true,
                         Msg::Service(r) => {
                             self.s.busy = false;
                             if let Some(t) = r {
