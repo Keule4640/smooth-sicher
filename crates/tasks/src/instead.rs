@@ -110,6 +110,8 @@ pub fn set(on: bool) -> Result<()> {
         let _ = unsafe { MoveFileExW(&HSTRING::from(gone.as_os_str()), None, MOVEFILE_DELAY_UNTIL_REBOOT) };
     }
     if let Some(d) = exe.parent() {
+        // Copies that had to make way earlier. The folder goes only when it is empty.
+        install::sweep(d);
         let _ = std::fs::remove_dir(d);
     }
     Ok(())
