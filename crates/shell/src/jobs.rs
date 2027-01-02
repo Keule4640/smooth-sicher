@@ -53,11 +53,12 @@ pub enum Msg {
     Name(String, String),
     Recent(Vec<(String, String)>),
     Files(String, Vec<os::files::Hit>),
-    Weather(Option<Weather>),
+    /// These say what was asked for: the settings may be different by now.
+    Weather(Town, Option<Weather>),
     /// What was typed, and the towns of that name.
     Towns(String, Vec<Town>),
-    Events(Vec<Event>),
-    Github(Vec<(Date, u8, u32)>),
+    Events(Vec<String>, Vec<Event>),
+    Github(String, Vec<(Date, u8, u32)>),
     Limits(Vec<Plan>, Found),
     /// The threads of T3 Code, if they could be read.
     Agents(Option<Vec<Agent>>),
@@ -323,8 +324,8 @@ pub fn weather(link: &Link, t: &Town) {
         "https://api.open-meteo.com/v1/forecast?latitude={:.3}&longitude={:.3}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=7",
         t.lat, t.lon
     );
-    let link = link.clone();
-    thread("weather", move || link.send(Msg::Weather(os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))));
+    let (link, town) = (link.clone(), t.clone());
+    thread("weather", move || link.send(Msg::Weather(town, os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))));
 }
 pub fn towns(link: &Link, name: String) {
     let lang = if smooth_core::i18n::polish() {
@@ -361,7 +362,7 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
             all.extend(ics::events(&text, today.add(-60), today.add(370), &to_local));
         }
         all.sort_by_key(|e| e.start);
-        link.send(Msg::Events(all));
+        link.send(Msg::Events(urls, all));
     });
 }
 fn hash(s: &str) -> u64 {
@@ -372,10 +373,10 @@ pub fn github(link: &Link, user: &str) {
         return;
     }
     let url = format!("https://github.com/users/{user}/contributions");
-    let link = link.clone();
+    let (link, user) = (link.clone(), user.to_string());
     thread("github", move || {
         if let Ok(t) = os::web::get(&url) {
-            link.send(Msg::Github(feeds::contributions(&t)));
+            link.send(Msg::Github(user, feeds::contributions(&t)));
         }
     });
 }

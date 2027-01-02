@@ -347,7 +347,10 @@ impl App {
                     self.dirty |= topic::SEARCH;
                 }
             }
-            Msg::Weather(w) => match w {
+            Msg::Weather(town, _) if st.cfg.weather.town.as_ref() != Some(&town) => {}
+            Msg::Events(urls, _) if st.cfg.feeds.calendars != urls => {}
+            Msg::Github(user, _) if st.cfg.feeds.github != user => {}
+            Msg::Weather(_, w) => match w {
                 Some(w) => {
                     st.weather = Some(w);
                     self.dirty |= topic::WEATHER;
@@ -361,11 +364,11 @@ impl App {
                     self.dirty |= topic::VIEW;
                 }
             }
-            Msg::Events(v) => {
+            Msg::Events(_, v) => {
                 st.events = v;
                 self.dirty |= topic::AGENDA;
             }
-            Msg::Github(v) => {
+            Msg::Github(_, v) => {
                 st.github = v;
                 self.dirty |= topic::GITHUB;
             }
