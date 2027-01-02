@@ -331,7 +331,17 @@ pub fn set_priority(pid: u32, born: i64, class: PROCESS_CREATION_FLAGS) -> Resul
     with(pid, born, PROCESS_SET_INFORMATION, |p| unsafe { SetPriorityClass(p, class) })
 }
 pub fn end(pid: u32, born: i64) -> Result<()> {
-    with(pid, born, PROCESS_TERMINATE, |p| unsafe { TerminateProcess(p, 1) })
+    with(pid, born, PROCESS_TERMINATE, |p| unsafe {
+        TerminateProcess(p, 1).or_else(|e| {
+            // One that has ended stays as long as somebody holds on to it, and cannot be ended again.
+            let mut code = 0;
+            if GetExitCodeProcess(p, &mut code).is_ok() && code != STILL_ACTIVE.0 as u32 {
+                Ok(())
+            } else {
+                Err(e)
+            }
+        })
+    })
 }
 /// Does something with a process, but only with the one that began at `born`: the number may have a new owner by now.
 fn with(pid: u32, born: i64, rights: PROCESS_ACCESS_RIGHTS, what: impl FnOnce(HANDLE) -> Result<()>) -> Result<()> {
@@ -452,5 +462,18 @@ mod tests {
         assert!(c.try_wait().unwrap().is_none(), "somebody else was meant");
         end(c.id(), born).unwrap();
         assert_eq!(c.wait().unwrap().code(), Some(1));
+    }
+    #[test]
+    fn one_that_has_ended_already_is_no_failure() {
+        let mut c = std::process::Command::new("ping").args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut programs = Programs::new(crate::app::Link::new(tx, 0), 24);
+        let mut p = Procs::new(false);
+        p.sample(&mut programs, &HashMap::new());
+        let born = p.all[&c.id()].born;
+        c.kill().unwrap();
+        c.wait().unwrap();
+        // `c` still holds on to it, so its number can be opened.
+        end(c.id(), born).unwrap();
     }
 }
