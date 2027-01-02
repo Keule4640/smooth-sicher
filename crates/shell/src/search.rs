@@ -190,6 +190,32 @@ pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
     }
     v
 }
+/// Files were found for what is typed; those from before are replaced.
+pub fn add_files(st: &mut State, found: &[smooth_platform::files::Hit]) {
+    let mut v: Vec<Hit> = st.results.iter().filter(|h| !matches!(h.icon, IconRef::File(_))).cloned().collect();
+    v.extend(found.iter().map(file_hit));
+    sort(&mut v);
+    replace(st, v);
+}
+/// Show other results for the same words. Whoever has chosen one keeps it, and keeps seeing it; otherwise the best one is on top.
+pub fn replace(st: &mut State, mut v: Vec<Hit>) {
+    const LAST: usize = crate::views::start::ROWS - 1;
+    let chosen = if st.selected > 0 { st.results.get(st.selected) } else { None };
+    let at = chosen.and_then(|c| v.iter().position(|h| same(c, h))).unwrap_or(0);
+    if at > LAST {
+        let h = v.remove(at);
+        v.insert(LAST, h);
+    }
+    (st.results, st.selected) = (v, at.min(LAST));
+}
+fn same(a: &Hit, b: &Hit) -> bool {
+    let act = match (&a.act, &b.act) {
+        (Act::Launch(a), Act::Launch(b)) | (Act::Url(a), Act::Url(b)) => a == b,
+        (Act::Window(a), Act::Window(b)) => a == b,
+        _ => true,
+    };
+    act && a.title == b.title && a.sub == b.sub && a.kind == b.kind
+}
 
 #[cfg(test)]
 mod tests {
@@ -261,6 +287,40 @@ mod tests {
     #[test]
     fn the_web_is_always_an_option() {
         assert!(results(&state(), "zzzz").iter().any(|h| matches!(&h.act, Act::Url(u) if u.contains("zzzz"))));
+    }
+    #[test]
+    fn what_was_chosen_stays_chosen_when_files_arrive() {
+        let file = |n: usize| smooth_platform::files::Hit { name: format!("zzzz{n}.txt"), path: format!(r"C:\zzzz{n}.txt"), folder: false };
+        let files: Vec<_> = (0..8).map(file).collect();
+        let mut st = state();
+        // Two windows that look the same are still two.
+        st.wins = [1, 2].map(|hwnd| smooth_platform::wins::Win { hwnd, title: "zzzz".into(), aumid: String::new(), exe: String::new(), pid: 1, minimized: false, monitor: 1 }).into();
+        st.results = results(&st, "zzzz");
+        st.selected = 1;
+        assert!(matches!(st.results[1].act, Act::Window(2)));
+        add_files(&mut st, &files);
+        assert!(matches!(st.results[st.selected].act, Act::Window(2)));
+        // The last one would be out of sight behind eight files.
+        st.wins.clear();
+        st.results = results(&st, "zzzz");
+        st.results.insert(0, file_hit(&file(9)));
+        st.selected = 1;
+        let web = |st: &State| matches!(&st.results[st.selected].act, Act::Url(u) if u.starts_with("https"));
+        assert!(web(&st));
+        for _ in 0..2 {
+            add_files(&mut st, &files);
+            assert!(web(&st) && st.selected < crate::views::start::ROWS);
+        }
+        let again = refresh(&st, "zzzz", &st.results);
+        replace(&mut st, again);
+        assert!(web(&st) && st.selected < crate::views::start::ROWS);
+        // Nothing chosen: the best one. And what is gone cannot stay chosen.
+        st.selected = 0;
+        add_files(&mut st, &files);
+        assert_eq!(st.selected, 0);
+        st.selected = 3;
+        add_files(&mut st, &[]);
+        assert_eq!(st.selected, 0);
     }
     #[test]
     fn refresh_drops_uninstalled_apps_and_keeps_files() {
