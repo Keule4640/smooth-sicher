@@ -138,6 +138,7 @@ impl App {
     pub fn start_over(&mut self) {
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
         self.grab = crate::input::Grab::None;
+        self.soft = false;
         self.gfx.recover();
         if self.build().is_ok() {
             if self.failed >= GIVE_BACK {
