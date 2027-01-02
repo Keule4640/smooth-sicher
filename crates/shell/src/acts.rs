@@ -320,14 +320,13 @@ impl App {
                     Err(e) => self.say(tr("That did not work"), &e.to_string()),
                 }
             }
-            Act::Restore => {
-                let f = crate::app::file("config.backup.toml");
-                if f.is_file() {
-                    let c = smooth_core::config::Config::load(&f);
+            Act::Restore => match smooth_core::config::Config::restore(&crate::app::file("config.backup.toml")) {
+                Some(c) => {
                     self.set(|now| *now = c);
                     self.say(tr("Settings are as in the backup"), "");
                 }
-            }
+                None => self.say(tr("That did not work"), ""),
+            },
             Act::ClaudeSetup => {
                 match crate::install::claude_setup() {
                     Ok(()) => self.say("Claude Code", tr("Connected. The limits appear after its next answer.")),
